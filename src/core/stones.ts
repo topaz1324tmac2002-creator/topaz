@@ -775,8 +775,10 @@ function buildProngParts(
 ): { parts: Placed[]; info: ProngInfo } {
   const shape = params.shape
   const n = params.setting === 'prong6' ? 6 : 4
-  const pw = params.prongMm
   const size = params.sizeMm
+  // 프롱 굵기는 스톤 크기에 비례해야 합니다 — 2mm 짜리 스톤에 0.9mm 프롱을 세우면
+  // 프롱이 스톤을 덮어 구슬처럼 보입니다(실무는 지름의 0.3~0.35배).
+  const pw = Math.min(params.prongMm, size * 0.34)
   const parts: Placed[] = []
 
   // 팁 V 프롱 — 페어 1개, 마퀴즈 2개
@@ -1191,6 +1193,13 @@ export function buildStones(
   const lift = isFlush
     ? -flushSurfaceY
     : Math.max(0.08, params.sizeMm * 0.06, pavH - radial + 0.12)
+
+  // 굵은 프롱은 스톤을 덮어 버립니다 — 실무 비례로 줄였다고 알려 줍니다.
+  if ((params.setting === 'prong4' || params.setting === 'prong6') && params.prongMm > params.sizeMm * 0.35) {
+    warnings.push(
+      `프롱 지름 ${params.prongMm.toFixed(2)}mm 가 스톤 ${params.sizeMm.toFixed(1)}mm 에 비해 굵어 실무 비례(${(params.sizeMm * 0.34).toFixed(2)}mm)로 맞춰 그렸습니다.`,
+    )
+  }
 
   // 세팅 하나를 먼저 만들고, 실제로 차지하는 접선 반폭을 재서 스톤 사이 간격을 정합니다.
   let settingGems: Placed[] = []
