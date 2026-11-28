@@ -9,7 +9,7 @@
 export type ProfileId = 'dome' | 'flat' | 'bevel' | 'twist'
 export type ComfortFit = 'off' | 'soft' | 'strong'
 export type StoneShape = 'round' | 'oval' | 'pear' | 'marquise' | 'emerald' | 'cabochon'
-export type SettingType = 'prong4' | 'prong6' | 'bezel' | 'halo' | 'channel'
+export type SettingType = 'prong4' | 'prong6' | 'bezel' | 'halo' | 'channel' | 'flush'
 export type GemId = 'diamond' | 'ruby' | 'sapphire' | 'citrine' | 'topaz' | 'blackDiamond'
 export type MetalId = 'gold18k' | 'gold14k' | 'rose18k' | 'white18k' | 'silver925' | 'pt950'
 export type EnvironmentId = 'studio' | 'softbox' | 'dark'

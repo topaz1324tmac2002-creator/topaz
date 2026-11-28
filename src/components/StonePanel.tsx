@@ -72,10 +72,18 @@ export function StonePanel({ warnings }: { warnings: string[] }): JSX.Element {
         <Segmented
           label="세팅 방식"
           value={stone.setting}
+          wrap={SETTINGS.length > 5}
           options={SETTINGS.map((s) => ({ value: s.id, label: s.label }))}
           hint={setting?.hint}
           onChange={(v) => patchStone({ setting: v }, 'stone:setting')}
         />
+        {stone.setting === 'flush' ? (
+          <p className="field-hint">
+            이 밴드 두께 {band.thicknessMm.toFixed(1)}mm 에서 플러쉬가 가능한 스톤은 약{' '}
+            {Math.max(1.5, (band.thicknessMm - 0.2) / 0.614).toFixed(1)}mm 이하입니다. 테이블은 밴드 표면보다
+            0.05mm 만 나옵니다.
+          </p>
+        ) : null}
         {stone.setting === 'prong4' || stone.setting === 'prong6' ? (
           <Slider
             label="프롱 지름"

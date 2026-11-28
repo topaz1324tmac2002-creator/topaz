@@ -323,21 +323,28 @@ export class RingScene {
     const first = !this.band
     this.clearModel()
 
-    const band = buildRing(this.design.band)
-    this.band = band
+    let band = buildRing(this.design.band)
     const profile = buildProfile(this.design.band)
     this.twist = profile.twist
+
+    // 스톤 & 세팅 — 플러쉬 세팅이면 자리(pocket) 위치를 먼저 계산한 뒤 밴드를 다시 만들어
+    // 밴드 바깥면에 자리를 직접 파냅니다(별도 금속 부품 없이 밴드가 곧 세팅이 됩니다).
+    const stones = buildStones(this.design.stone, {
+      outerRadiusMm: band.outerRadiusMm,
+      profileRadial: band.profileMaxRadial,
+      widthMm: this.design.band.widthMm,
+      thicknessMm: this.design.band.thicknessMm,
+    })
+    if (stones.pockets.length > 0) {
+      band.geometry.dispose()
+      band = buildRing(this.design.band, stones.pockets)
+    }
+    this.band = band
 
     const bandMesh = new THREE.Mesh(band.geometry, this.bandMaterial)
     bandMesh.name = 'band'
     this.bandMesh = bandMesh
     this.ringGroup.add(bandMesh)
-
-    // 스톤 & 세팅
-    const stones = buildStones(this.design.stone, {
-      outerRadiusMm: band.outerRadiusMm,
-      profileRadial: band.profileMaxRadial,
-    })
     this.gemParts = stones.gems
     this.metalParts = stones.metals
     this.stoneWarnings = stones.warnings

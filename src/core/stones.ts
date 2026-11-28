@@ -23,6 +23,7 @@ import {
   outlineAtAngle,
   outlineNormals,
   outlinePerimeter,
+  outlineRadiusAt,
   sampleOutline,
   sampleTs,
   scaleOutline,
@@ -30,7 +31,7 @@ import {
   stoneOutlineMm,
   type Outline,
 } from './shapes'
-import { signedVolume, type Vec2 } from './ring'
+import { signedVolume, type BandPocket, type Vec2 } from './ring'
 
 export interface MeshPart {
   geometry: THREE.BufferGeometry
@@ -48,6 +49,8 @@ export interface StoneLayout {
   stepDeg: number
   /** 세팅별 실측값(검증·보고용) — 채널이면 channel, 헤일로면 halo, 프롱이면 prongs */
   info: SettingInfo
+  /** 플러쉬 세팅 — 밴드에 파낼 자리(반지를 만들 때 buildRing 에 넘깁니다) */
+  pockets: BandPocket[]
 }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
@@ -586,13 +589,14 @@ function tubeAlong(stations: { x: number; y: number; r: number }[], segs: number
 }
 
 /**
- * V 프롱 — 뾰족한 팁을 감싸는 단일 V자 쐐기 케이프.
+ * V 프롱 — 뾰족한 팁(페어 1곳, 마퀴즈 2곳)을 V자로 받치는 발톱.
  *
- *  · 팁 양쪽 숄더를 따라가는 **사각 단면 리본 하나**를 닫힌 셸 하나로 만듭니다.
- *    단면은 (안쪽 아래 → 바깥 아래 → 바깥 위 → 안쪽 위) 네 점이고, 스테이션 사이를 이어 붙입니다.
- *    두 봉을 따로 세워 팁 앞에서 X자로 겹치던 예전 방식과 달리 꼭짓점에서 매끈하게 이어집니다.
- *  · 아래는 바스켓 플레이트에 살짝 박히고, 위는 꼭짓점이 가장 높은 V자 윗면입니다.
- *  · 윗면은 크라운이 좁아지는 만큼 조금만 안쪽으로 기울여, 팁 거들을 감싸며 물게 합니다.
+ *  · 팁을 중심으로 양쪽 숄더를 따라가는 **다섯 점 단면 리본 하나**로 만듭니다:
+ *    (밑동 안쪽 → 밑동 바깥 → 거들 높이 바깥 → 윗면 바깥 → 능선)
+ *  · 높이가 팁에서 가장 낮고(거들 바로 위) 양팔로 갈수록 높아집니다 — 스톤의 뾰족한 끝이
+ *    V자의 골에 앉고, 두 팔이 그 양옆을 감싸 올라갑니다(실제 마퀴즈·페어 V 프롱 모양).
+ *  · 능선은 각 높이의 크라운 표면을 따라 안쪽으로 물러나, 금속이 스톤 경사에 딱 붙습니다.
+ *  · 팔 끝은 살짝 가늘어지며 바스켓 테두리로 내려가 금속이 끊김 없이 이어집니다.
  */
 function buildVProng(
   outline: Outline,
@@ -603,28 +607,31 @@ function buildVProng(
   yPlate: number,
 ): THREE.BufferGeometry {
   const pw = prongMm
+  const d = sizeMm
   const per = outlinePerimeter(outline)
-  const armMm = clamp(sizeMm * 0.16, 0.45, 1.3)
+  const armMm = clamp(d * 0.22, 0.6, 1.8)
   const step = armMm / per
-  const thick = pw * 0.42
-  const cH = crownHeight(cut, sizeMm)
-  const yApex = Math.max(yPlate + sizeMm * 0.05, cH * 0.3)
-  const yBottom = yPlate - sizeMm * 0.025
-  const N = 15
+  const cH = crownHeight(cut, d)
+  const yBot = yPlate - d * 0.045
+  const yValley = cH * 0.06
+  const yArm = cH * 0.42
+  const thick = pw * 0.46
+  const N = 19
   const eps = 1e-4
 
   // 꼭짓점의 마이터 — 양옆 법선이 이루는 각의 코사인 보정
   const side = sampleOutline(outline, tip.t - eps)
-  const miter = Math.min(1.05, 1 / Math.max(0.35, tip.nx * side.nx + tip.nz * side.nz))
+  const miter = Math.min(1.06, 1 / Math.max(0.35, tip.nx * side.nx + tip.nz * side.nz))
 
   interface St {
     x: number
     z: number
     nx: number
     nz: number
-    off: number
+    s: number
     yTop: number
     proj: number
+    mi: number
   }
   const st: St[] = []
   for (let j = 0; j < N; j++) {
@@ -649,35 +656,52 @@ function buildVProng(
       nz = q.nz
       mi = 1
     }
-    // V 윗면 — 꼭짓점이 가장 높고 숄더 끝에서 플레이트 윗면까지 내려옵니다.
-    const yTop = yApex + (yPlate - yApex) * Math.pow(s, 1.5)
-    const proj = Math.max(0, x * nx + z * nz)
-    st.push({ x, z, nx, nz, off: thick * mi, yTop, proj })
+    // V 골(팁)이 가장 낮고 팔로 갈수록 올라갑니다 — 스톤의 뾰족한 끝이 골에 앉습니다.
+    const rise = Math.pow(s, 1.15)
+    const yTop = yValley + (yArm - yValley) * rise
+    const proj = Math.max(0.05, x * nx + z * nz)
+    st.push({ x, z, nx, nz, s, yTop: Math.max(yBot + pw * 0.5, yTop), proj, mi })
   }
 
   const pos: number[] = []
   const idx: number[] = []
   for (const q of st) {
-    // 안쪽 면이 팁 크라운을 따라가도록 높이에 따라 조금씩 안쪽으로
-    const leanTop = (1 - crownFactor(cut, q.yTop, sizeMm)) * q.proj * 0.9
-    pos.push(q.x, yBottom, q.z)
-    pos.push(q.x + q.nx * q.off, yBottom, q.z + q.nz * q.off)
-    pos.push(q.x + q.nx * (q.off - leanTop), q.yTop, q.z + q.nz * (q.off - leanTop))
-    pos.push(q.x - q.nx * leanTop, q.yTop, q.z - q.nz * leanTop)
+    // 크라운 표면에서 retro 만큼 안쪽이 그 높이의 스톤 표면입니다.
+    const retroAt = (y: number): number => (1 - crownFactor(cut, Math.max(0, y), d)) * q.proj
+    const rTop = retroAt(q.yTop)
+    // 그 높이의 크라운 경사(dr/dy) — 발톱 두께를 경사에 수직으로 재기 위해 필요합니다.
+    const dy = Math.max(0.02, d * 0.02)
+    const rp = (retroAt(q.yTop + dy) - retroAt(Math.max(0, q.yTop - dy))) / (2 * dy)
+    const nl = Math.hypot(1, rp)
+    const th = thick * q.mi * (1 - 0.4 * Math.pow(q.s, 2.2)) // 팔 끝으로 갈수록 가늘게
+    const bite = pw * 0.05
+    const xE = -rTop - bite // 능선 안쪽 끝(크라운을 살짝 물음)
+    const xD = xE + th / nl // 윗면 바깥 끝 — 경사에 수직으로 th 만큼
+    const yD = q.yTop + (th * rp) / nl
+    // A 밑동 안쪽 — 바스켓 속에 묻힙니다.
+    pos.push(q.x - q.nx * (th * 1.2), yBot, q.z - q.nz * (th * 1.2))
+    // B 밑동 바깥
+    pos.push(q.x + q.nx * (th * 0.2), yBot, q.z + q.nz * (th * 0.2))
+    // C 거들 높이 바깥 — 거들 모서리를 감싸는 두께
+    pos.push(q.x + q.nx * (th * 0.5), 0, q.z + q.nz * (th * 0.5))
+    // D 윗면 바깥 — 경사에 수직으로 th 만큼 벗어난 발톱 날
+    pos.push(q.x + q.nx * xD, yD, q.z + q.nz * xD)
+    // E 능선 — 크라운 표면에 살짝 닿는 안쪽 끝
+    pos.push(q.x + q.nx * xE, q.yTop, q.z + q.nz * xE)
   }
-  // 단면 4점을 따라가는 사각 관 — 스테이션 사이 4면
+  const SIDES = 5
   for (let j = 0; j < N - 1; j++) {
-    const a = j * 4
-    const b = (j + 1) * 4
-    for (let k = 0; k < 4; k++) {
-      const k2 = (k + 1) % 4
+    const a = j * SIDES
+    const b = (j + 1) * SIDES
+    for (let k = 0; k < SIDES; k++) {
+      const k2 = (k + 1) % SIDES
       idx.push(a + k, a + k2, b + k, a + k2, b + k2, b + k)
     }
   }
-  // 양 끝 단면 캡
-  const last = (N - 1) * 4
-  idx.push(0, 1, 2, 0, 2, 3)
-  idx.push(last, last + 1, last + 2, last, last + 2, last + 3)
+  // 양 끝 단면 캡(오각형 → 삼각형 3개)
+  const last = (N - 1) * SIDES
+  idx.push(0, 1, 2, 0, 2, 3, 0, 3, 4)
+  idx.push(last, last + 2, last + 1, last, last + 3, last + 2, last, last + 4, last + 3)
 
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
@@ -689,38 +713,43 @@ function buildVProng(
 }
 
 /**
- * 프롱(발) — 시트/갤러리에서 매끈한 둥근 기둥이 올라와, 윗부분이 부드럽게 안쪽으로
- * 기울며 둥근 돔(반구) 끝으로 거들 가장자리를 눌러 잡는 **라운드 볼 프롱**.
- * 로컬 프레임: +x = 바깥(스톤 중심 반대), +y = 크라운 높이, +z = 접선. 원점은 거들 윤곽 위.
+ * 프롱(발) — 바스켓 테두리에서 매끈하게 올라와 크라운을 감싸 무는 클로 프롱.
+ * 로컬 프레임: +x = 바깥(스톤 중심 반대), +y = 크라운 높이, 원점은 거들 윤곽 위.
  *
- *  · 기둥은 굽은 곳 없이 매끈하게 이어지고(중간이 살짝 불룩), 끝은 반구 캡슐로 닫힙니다.
- *  · 볼 중심을 거들 가장자리에서 0.26×프롱지름만큼 바깥에 두어, 볼 안쪽 면이 거들을
- *    0.12×프롱지름 파고들며 물게 합니다 — 볼이 스톤 모서리에 딱 붙어 잡습니다.
- *  · 볼 꼭대기는 크라운 높이의 0.45 이하 — 테이블을 가리지 않습니다.
+ *  · 밑동은 바스켓 속에 묻히고, 거들 옆에서 바깥 실루엣을 이루다가
+ *    크라운 경사를 따라 안쪽으로 기울며 올라갑니다.
+ *  · 끝은 반구(발톱 돔)로 닫히고, 그 중심은 크라운 표면 바로 바깥
+ *    (proj 로 계산한 크라운 물러남 + 0.16×프롱지름)에 두어 거들 모서리를 살짝 물게 합니다.
+ *  · 발톱 꼭대기는 크라운 높이의 0.62 + 볼 반지름 — 테이블 아래에서 멈춥니다(실무 높이).
  */
 function prongGeometry(
   sizeMm: number,
   prongMm: number,
   cut: StoneCut,
+  proj: number,
   yBase: number,
 ): THREE.BufferGeometry {
   const pw = prongMm
-  const cH = crownHeight(cut, sizeMm)
-  const rBall = pw * 0.43
-  const yBall = cH * 0.05
-  const xBall = rBall * 0.66
-  const xPost = pw * 0.34
-  const xB = xPost - pw * 0.5
-  const yPost = -cH * 0.3
+  const d = sizeMm
+  const cH = crownHeight(cut, d)
+  /** 높이 y 에서 크라운 표면이 거들 윤곽선에서 안쪽으로 물러난 거리(mm) */
+  const retreat = (y: number): number => (1 - crownFactor(cut, y, d)) * Math.max(0.2, proj)
+  // 발톱 꼭대기(볼 끝)가 테이블 높이를 넘지 않도록 — 굵은 프롱은 그만큼 짧게 섭니다.
+  const yTip = Math.max(cH * 0.35, Math.min(cH * 0.62, cH - pw * 0.45))
+  // 프롱 중심선 — 크라운 표면에서 "ride" 만큼 바깥을 지나며 경사를 그대로 따라갑니다.
+  // (프롱 안쪽 면이 크라운 표면과 나란해지고, 발톱 끝만 살짝 물어잡습니다.)
+  const ride = pw * 0.2
+  const cx = (y: number): number => -retreat(y) + ride
   const stations = [
-    { x: xB, y: yBase, r: pw * 0.44 },
-    { x: xB + (xPost - xB) * 0.5, y: yBase + (yPost - yBase) * 0.32, r: pw * 0.43 },
-    { x: xPost, y: yPost, r: pw * 0.4 },
-    { x: xPost * 1.04, y: -cH * 0.12, r: pw * 0.33 },
-    { x: xBall * 1.03, y: yBall - rBall * 0.78, r: rBall * 0.9 },
-    { x: xBall, y: yBall, r: rBall },
+    // 밑동은 바스켓 벽 속으로 매끈하게 기울어 들어갑니다(밖으로 삐져나오지 않음).
+    { x: -d * 0.12, y: yBase, r: pw * 0.3 },
+    { x: -d * 0.06, y: yBase + d * 0.06, r: pw * 0.34 },
+    { x: -d * 0.02, y: -d * 0.035, r: pw * 0.41 },
+    { x: cx(0), y: 0, r: pw * 0.45 },
+    { x: cx(cH * 0.32), y: cH * 0.32, r: pw * 0.41 },
+    { x: cx(yTip), y: yTip, r: pw * 0.42 },
   ]
-  return tubeAlong(stations, 18)
+  return tubeAlong(stations, 20)
 }
 
 export interface ProngInfo {
@@ -776,17 +805,18 @@ function buildProngParts(
   for (const a of anglesDeg) targets.push(outlineAtAngle(outline, (a * Math.PI) / 180))
   for (const t of shoulderT) targets.push(sampleOutline(outline, t))
 
-  // 모든 발은 같은 형상입니다(방향만 회전) — 지오메트리 하나를 공유합니다.
-  const geo = prongGeometry(size, pw, opts.cut, opts.yBase)
+  // 발마다 그 자리의 윤곽 반지름(proj)이 달라 크라운 경사도 다릅니다 — 발별로 만듭니다.
   let extent = 0
-  const tipInset = pw * 0.42 * 0.32
   for (const s of targets) {
+    const proj = Math.max(0.05, s.x * s.nx + s.z * s.nz)
+    const geo = prongGeometry(size, pw, opts.cut, proj, opts.yBase)
     const rot = new THREE.Matrix4().makeRotationY(Math.atan2(-s.nz, s.nx))
     const part: Placed = { geometry: geo, x: s.x, y: 0, z: s.z, rot }
     parts.push(part)
-    // 발은 거들 윤곽 바로 밖(0.45×프롱 지름)에 서므로, 접선 최대치는 그 위치 + 발 반지름입니다.
-    extent = Math.max(extent, Math.abs(s.x) + pw * 0.95)
+    // 실측 발끝 범위(회전 반영) — 이웃 스톤의 발과 부딪히지 않는지 검사에 씁니다.
+    extent = Math.max(extent, partExtentX(part))
   }
+  const tipInset = pw * 0.33
 
   return {
     parts,
@@ -821,19 +851,25 @@ function buildSeat(
 }
 
 /**
- * 프롱 바스켓 — 스톤 윤곽을 살짝 넓혀 따라가는 플레이트(윗면)와, 파빌리온을 감싸며
- * 아래로 좁아지는 짧은 벽. 프롱은 이 플레이트 테두리에서 자라 올라옵니다.
- * 플레이트 테두리를 프롱 바깥면보다 안쪽에 두어, 옆에서 봐도 프롱이 실루엣의 가장 바깥입니다.
+ * 프롱 바스켓 — 거들 바로 아래에서 스톤 윤곽을 따라가는 얇은 테두리(베어링 립)와,
+ * 파빌리온을 따라 아래로 오므라드는 짧은 컵. 프롱은 이 테두리에서 자라 올라옵니다.
+ *
+ *  · 윗면(스톤 거들이 얹히는 자리)은 거들 아래 0.04d — 스톤이 바스켓에 처박히지 않고
+ *    거들과 크라운이 금속 위로 드러납니다(예전 버전은 0.46d 짜리 통이라 밴드처럼 막혔습니다).
+ *  · 전체 높이는 0.30d, 바닥은 0.30 배로 오므라져 실제 바스켓처럼 보입니다.
  */
-function buildBasket(outline: Outline, sizeMm: number, prongMm: number, yTop: number): THREE.BufferGeometry {
+function buildBasket(outline: Outline, sizeMm: number, yPlate: number): THREE.BufferGeometry {
+  const d = sizeMm
   const rings: Ring[] = [
-    { pts: scaleOutline(outline, 0.42), y: yTop - sizeMm * 0.4 },
-    { pts: offsetOutline(outline, prongMm * 0.06, 1.6), y: yTop - sizeMm * 0.24 },
-    { pts: offsetOutline(outline, prongMm * 0.26, 2), y: yTop - sizeMm * 0.1 },
-    { pts: offsetOutline(outline, prongMm * 0.18, 2.2), y: yTop - sizeMm * 0.035 },
-    { pts: offsetOutline(outline, prongMm * 0.2, 2.2), y: yTop },
+    { pts: scaleOutline(outline, 0.30), y: yPlate - d * 0.26 },
+    { pts: scaleOutline(outline, 0.55), y: yPlate - d * 0.20 },
+    { pts: scaleOutline(outline, 0.78), y: yPlate - d * 0.14 },
+    { pts: scaleOutline(outline, 0.92), y: yPlate - d * 0.085 },
+    // 베어링 립 — 거들 바로 아래에서 살짝만 넓어져 스톤을 받칩니다(거들 밖으로 나오지 않음).
+    { pts: scaleOutline(outline, 0.985), y: yPlate - d * 0.03 },
+    { pts: scaleOutline(outline, 0.96), y: yPlate },
   ]
-  return buildShell(rings, { capTop: true, culetY: yTop - sizeMm * 0.46 })
+  return buildShell(rings, { capTop: true, culetY: yPlate - d * 0.3 })
 }
 
 /** 헤일로 메레 지름 (mm) — 센터 스톤 폭의 20% 안팎, 일반적인 헤일로 메레 비례 */
@@ -895,7 +931,8 @@ function buildHalo(params: StoneParams, outline: Outline): { gems: Placed[]; met
   }
 
   const meleeGeo = buildMeleeGeometry(d)
-  const meleeY = 0
+  // 메레는 센터 스톤 거들보다 살짝 낮게(0.1d) 앉혀 센터 스톤이 헤일로 위로 솟아 보이게 합니다.
+  const meleeY = -d * 0.1
   const tilt = (5 * Math.PI) / 180
   const gems: Placed[] = []
   for (let k = 0; k < count; k++) {
@@ -940,7 +977,8 @@ function buildHalo(params: StoneParams, outline: Outline): { gems: Placed[]; met
   )
   const metals2: Placed[] = [
     { geometry: gallery, x: 0, y: 0, z: 0 },
-    { geometry: buildSeat(outline, size, railBottom + 0.02, railOuter, 0.36), x: 0, y: 0, z: 0 },
+    // 받침은 얕은 오므라드는 갤러리 — 예전처럼 깊은 사발이 되지 않게 0.15d 로 둡니다.
+    { geometry: buildSeat(outline, size, railBottom + 0.02, railOuter, 0.15), x: 0, y: 0, z: 0 },
   ]
   return {
     gems,
@@ -1034,21 +1072,22 @@ function buildChannel(params: StoneParams, lift: number): { gems: Placed[]; meta
  */
 function buildBezelParts(params: StoneParams, outline: Outline): Placed[] {
   const size = params.sizeMm
-  const wall = Math.max(0.32, size * 0.095)
-  const yTop = size * 0.1
-  const yBottom = -size * 0.3
-  const inner = offsetOutline(outline, -size * 0.012)
+  // 실무 베젤: 벽 두께 0.3~0.4mm, 윗면은 거들 바로 위(+0.02d) — 크라운은 드러납니다.
+  const wall = clamp(size * 0.062, 0.26, 0.5)
+  const yTop = size * 0.02
+  const yBottom = -size * 0.26
+  const inner = offsetOutline(outline, -0.02)
   const band = buildBand(
     inner,
     offsetOutline(outline, wall),
-    offsetOutline(outline, wall * 0.8),
+    offsetOutline(outline, wall * 0.84),
     inner,
     yBottom,
     yTop,
   )
   return [
     { geometry: band, x: 0, y: 0, z: 0 },
-    { geometry: buildSeat(outline, size, -size * 0.04), x: 0, y: 0, z: 0 },
+    { geometry: buildSeat(outline, size, -size * 0.03, offsetOutline(outline, wall * 0.9), 0.22), x: 0, y: 0, z: 0 },
   ]
 }
 
@@ -1078,11 +1117,47 @@ export interface SettingInfo {
   channel?: ChannelInfo
   halo?: HaloInfo
   prongs?: ProngInfo
+  flush?: FlushInfo
+}
+
+/** 플러쉬 세팅 — 테이블이 밴드 표면보다 살짝 위로 나오는 정도(mm) */
+export const FLUSH_TABLE_PROUD_MM = 0.05
+
+export interface FlushInfo {
+  /** 테이블이 밴드 바깥면보다 위로 나온 높이(mm) */
+  tableProudMm: number
+  /** 거들이 얹히는 받침 높이(밴드 표면 아래 mm) */
+  seatDepthMm: number
+  /** 파빌리온 보어 바닥까지 깊이(밴드 표면 아래 mm) */
+  boreDepthMm: number
+  /** 자리 가장자리에서 표면까지 되메우는 폭(mm) */
+  rimWidthMm: number
+  /** 스톤 전체 깊이가 밴드 두께 안에 들어가는지 */
+  fitsBand: boolean
+  /** 스톤 폭이 밴드 폭 안에 들어가는지 */
+  fitsWidth: boolean
+  /** 이 밴드 두께에서 플러쉬가 가능한 최대 스톤 지름(mm) */
+  maxStoneMm: number
+}
+
+/**
+ * 브릴리언트·스텝·캐보션 컷에서 반지름 비율(거들 = 1)이 frac 이 되는 크라운 높이(mm).
+ * crownFactor 의 역함수 — 플러쉬 세팅의 베어링 콘(카운터싱크)을 깔 때 씁니다.
+ */
+export function crownHeightAtFactor(cut: StoneCut, frac: number, sizeMm: number): number {
+  const f = clamp(frac, 0.02, 1)
+  if (cut === 'step') return Math.min(1, (1 - f) / 0.24) * sizeMm * 0.17
+  if (cut === 'cabochon') return Math.sqrt(Math.max(0, 1 - f * f)) * sizeMm * 0.42
+  const h = sizeMm * 0.155
+  const star = h * 0.52
+  if (f >= 0.79) return Math.min(1, (1 - f) / 0.21) * star
+  if (f <= 0.56) return h
+  return star + ((0.79 - f) / 0.23) * (h - star)
 }
 
 export function buildStones(
   params: StoneParams,
-  ring: { outerRadiusMm: number; profileRadial?: number },
+  ring: { outerRadiusMm: number; profileRadial?: number; widthMm?: number; thicknessMm?: number },
 ): StoneLayout {
   const warnings: string[] = []
   const Rb = ring.outerRadiusMm
@@ -1091,7 +1166,15 @@ export function buildStones(
   const aspect = spec.aspect
 
   if (count === 0) {
-    return { gems: [], metals: [], warnings, stoneFootprintMm: params.sizeMm * aspect, stepDeg: 0, info: {} }
+    return {
+      gems: [],
+      metals: [],
+      warnings,
+      stoneFootprintMm: params.sizeMm * aspect,
+      stepDeg: 0,
+      info: {},
+      pockets: [],
+    }
   }
 
   const outline = stoneOutlineMm(params.shape, params.sizeMm)
@@ -1101,13 +1184,73 @@ export function buildStones(
   const pavH =
     params.sizeMm * (spec.cut === 'step' ? 0.43 : spec.cut === 'cabochon' ? 0.12 : 0.435)
   const radial = ring.profileRadial ?? 1.8
-  const lift = Math.max(0.08, params.sizeMm * 0.06, pavH - radial + 0.12)
+  const isFlush = params.setting === 'flush'
+  const crownH = crownHeight(spec.cut, params.sizeMm)
+  /** 플러쉬 — 거들면이 밴드 표면 아래로 들어가는 깊이(= 테이블을 표면 바로 위에 앉힘) */
+  const flushSurfaceY = crownH - FLUSH_TABLE_PROUD_MM
+  const lift = isFlush
+    ? -flushSurfaceY
+    : Math.max(0.08, params.sizeMm * 0.06, pavH - radial + 0.12)
 
   // 세팅 하나를 먼저 만들고, 실제로 차지하는 접선 반폭을 재서 스톤 사이 간격을 정합니다.
   let settingGems: Placed[] = []
   let settingMetals: Placed[] = []
   const info: SettingInfo = {}
+
+  // 플러쉬 세팅 — 금속 부품이 없고, 밴드 바깥면에 자리(카운터싱크)를 직접 팝니다.
+  //   · 거들면은 밴드 표면 아래 crownH - 0.05 에 앉고, 테이블이 표면보다 0.05mm 위로 나옵니다.
+  //   · 받침(거들 자리) 아래로 파빌리온 보어를 더 파서 스톤이 두께 속에 들어갑니다.
+  //   · 크라운 높이만큼은 크라운 경사를 따라 금속을 깎아(베어링 콘) 금속이 스톤을 물고 있게 합니다.
+  const thickness = ring.thicknessMm ?? 1.8
+  const halfW = Math.max(1.2, (ring.widthMm ?? 4) / 2)
+  const flushRim = clamp(params.sizeMm * 0.22, 0.45, 0.9)
+  const flushSeat = flushSurfaceY + 0.1
+  const flushBore = clamp(
+    flushSurfaceY + pavH * 0.95,
+    flushSeat,
+    Math.max(flushSeat, thickness - 0.22),
+  )
+  const axLimit = Math.max(0.5, halfW - 0.15)
+  const flushRadiusAt = (phi: number): number => {
+    // 스톤 거들보다 살짝 안쪽(−0.03mm)까지 자리를 내어 금속이 거들 모서리를 덮게 합니다
+    // (실무의 burnish — 금속이 스톤을 물고 있어야 틈이 생기지 않습니다).
+    return outlineRadiusAt(outline, phi) - 0.03
+  }
+  const flushDepthAt = (frac: number): number => {
+    const f = clamp(frac, 0, 1)
+    // 1) 바깥 깔때기 — 거들 가장자리(0)에서 안쪽으로 부드럽게 깊어지며 금속이 스톤을 물고 올라옵니다.
+    const tOut = clamp(((1 - f) * params.sizeMm) / Math.max(0.15, flushRim), 0, 1)
+    const outer = flushSeat * tOut * tOut * (3 - 2 * tOut)
+    // 2) 가운데 보어 — 파빌리온이 들어가도록 더 깊게(역시 부드럽게).
+    const tBore = clamp((1 - f) / 0.45, 0, 1)
+    const bore = flushBore * tBore * tBore * (3 - 2 * tBore)
+    return Math.max(outer, bore)
+  }
+
   switch (params.setting) {
+    case 'flush': {
+      const maxStoneMm = Math.max(1.5, (thickness - 0.2) / 0.614)
+      const fitsBand = flushSurfaceY + pavH + 0.1 <= thickness - 0.15
+      const fitsWidth = params.sizeMm + flushRim * 0.6 <= halfW * 2 - 0.5
+      info.flush = {
+        tableProudMm: FLUSH_TABLE_PROUD_MM,
+        seatDepthMm: flushSeat,
+        boreDepthMm: flushBore,
+        rimWidthMm: flushRim,
+        fitsBand,
+        fitsWidth,
+        maxStoneMm,
+      }
+      if (!fitsBand) {
+        warnings.push(
+          `플러쉬: ${params.sizeMm.toFixed(1)}mm 스톤의 파빌리온이 밴드 두께 ${thickness.toFixed(1)}mm 를 넘습니다 — 스톤 지름을 ${maxStoneMm.toFixed(1)}mm 이하로 줄이거나 밴드 두께를 키워 주세요.`,
+        )
+      }
+      if (!fitsWidth) {
+        warnings.push(`플러쉬: 스톤 폭 ${params.sizeMm.toFixed(1)}mm 가 밴드 폭 ${(halfW * 2).toFixed(1)}mm 에 비해 넓어 자리가 밴드 가장자리를 넘습니다.`)
+      }
+      break
+    }
     case 'bezel':
       settingMetals = buildBezelParts(params, outline)
       break
@@ -1146,7 +1289,7 @@ export function buildStones(
       settingMetals = [
         ...p.parts,
         {
-          geometry: buildBasket(outline, params.sizeMm, params.prongMm, yPlate),
+          geometry: buildBasket(outline, params.sizeMm, yPlate),
           x: 0,
           y: 0,
           z: 0,
@@ -1158,7 +1301,7 @@ export function buildStones(
   }
 
   const halfExtent = Math.max(
-    params.sizeMm * aspect * 0.5,
+    params.sizeMm * aspect * 0.5 + (isFlush ? flushRim * 0.6 : 0),
     0,
     ...settingGems.map(partExtentX),
     ...settingMetals.map(partExtentX),
@@ -1178,6 +1321,8 @@ export function buildStones(
 
   const gems: MeshPart[] = []
   const metals: MeshPart[] = []
+  const pockets: BandPocket[] = []
+  const thetas: number[] = []
 
   /** 로컬 (x,y,z) → 반지 좌표. 접선 오프셋 x 는 각도 차이로 환산합니다. */
   const place = (theta: number, radius: number, x: number, y: number, z: number, rot?: THREE.Matrix4): THREE.Matrix4 => {
@@ -1195,9 +1340,23 @@ export function buildStones(
   for (let k = 0; k < count; k++) {
     const theta = -total / 2 + k * stepRad + offset
     const radius = Rb + lift
+    thetas.push(theta)
     gems.push({ geometry: gemGeo, matrix: place(theta, radius, 0, 0, 0) })
     for (const g of settingGems) gems.push({ geometry: g.geometry, matrix: place(theta, radius, g.x, g.y, g.z, g.rot) })
     for (const m of settingMetals) metals.push({ geometry: m.geometry, matrix: place(theta, radius, m.x, m.y, m.z, m.rot) })
+  }
+
+  if (isFlush) {
+    for (const theta of thetas) {
+      pockets.push({
+        theta,
+        z: 0,
+        radiusAt: flushRadiusAt,
+        depthAt: flushDepthAt,
+        wallMm: flushRim,
+        axialLimit: axLimit,
+      })
+    }
   }
 
   return {
@@ -1207,6 +1366,7 @@ export function buildStones(
     stoneFootprintMm: 2 * halfExtent,
     stepDeg: (stepRad * 180) / Math.PI,
     info,
+    pockets,
   }
 }
 

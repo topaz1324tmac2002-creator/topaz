@@ -227,11 +227,23 @@ mkdirSync(outDir, { recursive: true })
 
 function scene(design: Design, stone: Partial<StoneParams>) {
   const d: Design = { ...design, stone: { ...design.stone, ...stone } }
-  const band = buildRing(d.band)
-  const stones = buildStones(d.stone, { outerRadiusMm: band.outerRadiusMm, profileRadial: band.profileMaxRadial })
+  let band = buildRing(d.band)
+  const stones = buildStones(d.stone, {
+    outerRadiusMm: band.outerRadiusMm,
+    profileRadial: band.profileMaxRadial,
+    widthMm: d.band.widthMm,
+    thicknessMm: d.band.thicknessMm,
+  })
+  // 플러쉬 세팅 — 자리(pocket)를 밴드에 직접 팝니다.
+  if (stones.pockets.length) {
+    band.geometry.dispose()
+    band = buildRing(d.band, stones.pockets)
+  }
   const tris: Tri[] = []
   collect([{ geometry: band.geometry, matrix: new THREE.Matrix4() }], new THREE.Color(METALS[d.metal].color), true, tris)
-  collect(stones.gems, new THREE.Color(GEMS[d.stone.gem].color), false, tris)
+  if (process.env.NO_GEMS !== '1') {
+    collect(stones.gems, new THREE.Color(GEMS[d.stone.gem].color), false, tris)
+  }
   collect(stones.metals, new THREE.Color(METALS[d.metal].color), true, tris)
   return tris
 }
@@ -253,6 +265,11 @@ const cases: { name: string; stone: Partial<StoneParams> }[] = [
   { name: 'pear-bezel', stone: { shape: 'pear', setting: 'bezel', sizeMm: 6 } },
   { name: 'emerald-prong4', stone: { shape: 'emerald', setting: 'prong4', sizeMm: 6 } },
   { name: 'cabochon-halo', stone: { shape: 'cabochon', setting: 'halo', sizeMm: 6, gem: 'topaz' } },
+  { name: 'round-flush', stone: { shape: 'round', setting: 'flush', sizeMm: 2.2, gem: 'blackDiamond' } },
+  { name: 'round-flush-big', stone: { shape: 'round', setting: 'flush', sizeMm: 4, gem: 'blackDiamond' } },
+  { name: 'marquise-flush', stone: { shape: 'marquise', setting: 'flush', sizeMm: 2, count: 3, gem: 'blackDiamond' } },
+  { name: 'round-bezel', stone: { shape: 'round', setting: 'bezel', sizeMm: 6, gem: 'blackDiamond' } },
+  { name: 'round-channel', stone: { shape: 'round', setting: 'channel', sizeMm: 5, gem: 'blackDiamond' } },
 ]
 
 for (const c of cases) {

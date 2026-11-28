@@ -92,6 +92,11 @@ export const SETTINGS: { id: SettingType; label: string; hint: string }[] = [
   { id: 'bezel', label: '베젤', hint: '베젤: 스톤 둘레를 금속 테로 감쌉니다. 프롱보다 안전하지만 스톤이 작아 보입니다.' },
   { id: 'halo', label: '헤일로', hint: '헤일로: 센터 스톤 둘레를 같은 윤곽의 작은 메레 스톤이 감쌉니다. 스톤이 크게 보입니다.' },
   { id: 'channel', label: '채널', hint: '채널: 두 개의 금속 벽 사이에 작은 스톤을 나란히 물려 넣습니다(숄더 장식).' },
+  {
+    id: 'flush',
+    label: '플러쉬',
+    hint: '플러쉬(자이프시): 밴드 두께 속에 스톤을 파묻고 테이블을 밴드 표면과 맞춥니다. 돌출되는 프롱·바스켓이 없습니다 — 보통 2.5mm 이하 잔석에 씁니다.',
+  },
 ]
 
 export function settingLabel(id: SettingType): string {

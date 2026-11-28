@@ -189,14 +189,57 @@ export function polygonArea(points: Vec2[]): number {
 }
 
 /**
+ * 밴드에 파는 자리(pocket) — 플러쉬 세팅처럼 스톤을 밴드 두께 속에 앉힐 때 씁니다.
+ *  · theta : 반지 각도(rad). 0 = +Y(12시) — 스톤이 놓이는 방향
+ *  · z     : 축방향 중심(mm, 0 = 밴드 폭 중앙)
+ *  · radiusAt(phi) : 그 방향의 구멍 반경(mm). phi 는 밴드 표면 위 극각(0 = 접선 +방향)
+ *  · depthAt(frac) : 정규화 반경(0=중심, 1=구멍 가장자리)에서 표면 아래로 파는 깊이(mm)
+ *  · wallMm : 구멍 가장자리에서 표면까지 되메우는(burnish) 폭(mm)
+ */
+export interface BandPocket {
+  theta: number
+  z: number
+  radiusAt: (phi: number) => number
+  depthAt: (frac: number) => number
+  wallMm: number
+  /** 축방향 한계(mm, 밴드 폭 중심 기준) — 이 값을 넘으면 자리가 부드럽게 얕아집니다 */
+  axialLimit?: number
+}
+
+/** 표면 위 한 점이 자리(pocket)에 대해 파여야 하는 깊이(mm) */
+function pocketDepthAt(pocket: BandPocket, u: number, v: number): number {
+  const dist = Math.hypot(u, v)
+  const fade = pocket.axialLimit
+    ? (() => {
+        // 밴드 가장자리로 갈수록 깊이를 부드럽게 줄입니다(단차가 생겨 접히지 않도록).
+        const t = (pocket.axialLimit as number) - Math.abs(v)
+        const k = Math.max(0, Math.min(1, t / 0.5))
+        return k * k * (3 - 2 * k)
+      })()
+    : 1
+  if (fade <= 0) return 0
+  if (dist < 1e-6) return pocket.depthAt(0) * fade
+  const phi = Math.atan2(v, u)
+  const rim = pocket.radiusAt(phi)
+  if (rim <= 1e-6) return 0
+  if (dist <= rim) return pocket.depthAt(Math.min(1, dist / rim)) * fade
+  const over = (dist - rim) / Math.max(1e-3, pocket.wallMm)
+  if (over >= 1) return 0
+  const s = 1 - over
+  return pocket.depthAt(1) * s * s * (3 - 2 * s) * fade
+}
+
+/**
  * 단면 프로파일을 Z축(반지 축) 둘레로 회전시켜 닫힌 튜브 메쉬를 만듭니다.
  * 정점 수 = segments × profile.length, 인덱스는 시임(seam)까지 공유합니다.
+ * pockets 를 주면 바깥면을 국소적으로 반경 방향으로 파냅니다(플러쉬 세팅 자리).
  */
 export function buildTubeGeometry(
   profile: Vec2[],
   innerRadius: number,
   segments: number,
   twist?: TwistSpec,
+  pockets: BandPocket[] = [],
 ): THREE.BufferGeometry {
   const P = profile.length
   const S = Math.max(8, Math.round(segments))
@@ -211,6 +254,7 @@ export function buildTubeGeometry(
   }
   const total = cum[P - 1] || 1
 
+  const maxRadial = profile.reduce((m, p) => Math.max(m, p[0]), 0)
   for (let i = 0; i < S; i++) {
     const theta = (i / S) * Math.PI * 2
     const sin = Math.sin(theta)
@@ -224,6 +268,19 @@ export function buildTubeGeometry(
         const mod = twistOffset(twist, theta, rOff, profile[j][1])
         r += mod.dr
         a += mod.da
+      }
+      if (pockets.length && rOff > maxRadial * 0.45) {
+        // 바깥면만 파냅니다 — 안쪽(손가락) 면과 측면 단차는 그대로 둡니다.
+        let depth = 0
+        for (const pk of pockets) {
+          let dth = theta - pk.theta
+          dth = Math.atan2(Math.sin(dth), Math.cos(dth))
+          const u = r * Math.sin(dth)
+          const v = a - pk.z
+          const d = pocketDepthAt(pk, u, v)
+          if (d > depth) depth = d
+        }
+        r = Math.max(innerRadius + rOff * 0.12, r - depth)
       }
       const k = (i * P + j) * 3
       positions[k] = r * sin
@@ -344,14 +401,16 @@ export interface RingBuild {
   profilePoints: number
 }
 
-export function buildRing(band: BandParams): RingBuild {
+export function buildRing(band: BandParams, pockets: BandPocket[] = []): RingBuild {
   const innerDiameterMm = ksToInnerDiameter(band.sizeKR)
   const innerRadiusMm = innerDiameterMm / 2
   const profile = buildProfile(band)
-  // 원주 방향 정밀도: 약 0.34mm 간격 (트위스트 리브가 부드럽게 표현될 밀도)
+  // 원주 방향 정밀도: 약 0.34mm 간격 (트위스트 리브가 부드럽게 표현될 밀도).
+  // 플러쉬 자리를 파낼 때는 단차가 매끈하게 보이도록 두 배로 촘촘히 나눕니다.
   const circumference = 2 * Math.PI * innerRadiusMm
-  const segments = Math.min(520, Math.max(96, Math.round(circumference / 0.34)))
-  const geometry = buildTubeGeometry(profile.points, innerRadiusMm, segments, profile.twist)
+  const stepMm = pockets.length ? 0.12 : 0.34
+  const segments = Math.min(1200, Math.max(96, Math.round(circumference / stepMm)))
+  const geometry = buildTubeGeometry(profile.points, innerRadiusMm, segments, profile.twist, pockets)
   return {
     geometry,
     innerDiameterMm,

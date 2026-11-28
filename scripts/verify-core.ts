@@ -507,6 +507,153 @@ console.log('\n── 세팅 지오메트리 정합성 (v7: 채널·헤일로·�
   }
 }
 
+console.log('\n── v9: 플러쉬 세팅 · 난발 높이 · V 프롱 모양 ──')
+{
+  const bandRing = buildRing(band())
+  const geoRing = {
+    outerRadiusMm: bandRing.outerRadiusMm,
+    profileRadial: bandRing.profileMaxRadial,
+    widthMm: band().widthMm,
+    thicknessMm: band().thicknessMm,
+  }
+  const baseVol = analyzeGeometry(bandRing.geometry).volumeMm3
+
+  // 플러쉬 — 프롱·바스켓 없이 밴드에 자리를 파고, 테이블이 표면 바로 위에 앉습니다.
+  for (const sizeMm of [2, 2.4]) {
+    const lay = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'flush', sizeMm, count: 1 }, geoRing)
+    check(
+      `플러쉬 ${sizeMm}mm: 프롱·바스켓 없이 밴드 자리(pocket) 1개`,
+      lay.metals.length === 0 && lay.pockets.length === 1,
+      `금속부 ${lay.metals.length}개 · 자리 ${lay.pockets.length}개`,
+    )
+    const gem = lay.gems[0]
+    const gpos = gem.geometry.getAttribute('position') as THREE.BufferAttribute
+    // 스톤 로컬 +y(=바깥) 방향 높이로 테이블 높이를 잽니다(반경이 아니라).
+    const up = new THREE.Vector3().setFromMatrixColumn(gem.matrix, 1).normalize()
+    let tableH = -Infinity
+    for (let i = 0; i < gpos.count; i++) {
+      const v = new THREE.Vector3(gpos.getX(i), gpos.getY(i), gpos.getZ(i)).applyMatrix4(gem.matrix)
+      tableH = Math.max(tableH, v.dot(up) - bandRing.outerRadiusMm)
+    }
+    check(
+      `플러쉬 ${sizeMm}mm: 테이블이 밴드 바깥면 +0.05mm`,
+      Math.abs(tableH - 0.05) < 0.02,
+      `테이블 높이 ${tableH.toFixed(3)}mm (밴드 표면 기준)`,
+    )
+    const cutRing = buildRing(band(), lay.pockets)
+    const st = analyzeGeometry(cutRing.geometry)
+    check(`플러쉬 ${sizeMm}mm: 자리를 판 밴드도 수밀(주물 가능)`, st.watertight, `열린 엣지 ${st.openEdges}`)
+    check(
+      `플러쉬 ${sizeMm}mm: 자리만큼 금속이 줄어든다`,
+      st.volumeMm3 < baseVol - 0.4,
+      `${baseVol.toFixed(1)} → ${st.volumeMm3.toFixed(1)}mm³`,
+    )
+    // 자리 바닥이 손가락 면(내경)을 뚫지 않습니다.
+    const pos = cutRing.geometry.getAttribute('position') as THREE.BufferAttribute
+    let minR = Infinity
+    for (let i = 0; i < pos.count; i++) minR = Math.min(minR, Math.hypot(pos.getX(i), pos.getY(i)))
+    check(
+      `플러쉬 ${sizeMm}mm: 자리가 손가락 면을 뚫지 않는다`,
+      minR >= cutRing.innerRadiusMm - 1e-6,
+      `최소 반경 ${minR.toFixed(3)}mm ≥ 내경 ${cutRing.innerRadiusMm.toFixed(3)}mm`,
+    )
+    check(
+      `플러쉬 ${sizeMm}mm: 두께 1.8mm 밴드에 들어간다`,
+      lay.info.flush!.fitsBand === true,
+      `자리 바닥 ${lay.info.flush!.boreDepthMm.toFixed(2)}mm · 권장 최대 ${lay.info.flush!.maxStoneMm.toFixed(1)}mm`,
+    )
+  }
+  const tooBig = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'flush', sizeMm: 4, count: 1 }, geoRing)
+  check(
+    '플러쉬 4mm: 두께 1.8mm 밴드에는 안 들어간다고 경고',
+    tooBig.info.flush!.fitsBand === false && tooBig.warnings.length > 0,
+    tooBig.warnings[0]?.slice(0, 50),
+  )
+  const flush3 = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'flush', sizeMm: 2, count: 3 }, geoRing)
+  check('플러쉬 3개: 자리 3개', flush3.pockets.length === 3, `${flush3.pockets.length}개`)
+
+  // 난발(프롱) — 발톱이 거들 위로 올라와 크라운을 물되 테이블은 넘지 않습니다.
+  for (const sizeMm of [4, 6]) {
+    const crownH = sizeMm * 0.155
+    const lay = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'prong4', sizeMm, count: 1 }, geoRing)
+    let topMin = Infinity
+    let topMax = 0
+    for (let i = 0; i < 4; i++) {
+      const g = lay.metals[i].geometry
+      g.computeBoundingBox()
+      topMin = Math.min(topMin, g.boundingBox!.max.y)
+      topMax = Math.max(topMax, g.boundingBox!.max.y)
+    }
+    check(
+      `프롱 ${sizeMm}mm: 발톱이 거들 위로 올라와 크라운을 문다`,
+      topMin > crownH * 0.5,
+      `발톱 꼭대기 ${topMin.toFixed(3)}mm (크라운 ${crownH.toFixed(2)}mm)`,
+    )
+    check(
+      `프롱 ${sizeMm}mm: 발톱이 테이블 높이를 넘지 않는다`,
+      topMax <= crownH * 1.01,
+      `최대 ${topMax.toFixed(3)}mm ≤ 테이블 ${crownH.toFixed(2)}mm`,
+    )
+    // 바스켓 윗면은 거들(0) 아래 — 스톤이 바스켓에 처박히지 않습니다.
+    const basket = lay.metals[lay.metals.length - 1].geometry
+    basket.computeBoundingBox()
+    const bb = basket.boundingBox!
+    check(
+      `프롱 ${sizeMm}mm: 바스켓 윗면이 거들 아래(스톤이 드러남)`,
+      bb.max.y < -sizeMm * 0.02,
+      `바스켓 윗면 ${bb.max.y.toFixed(3)}mm · 바스켓 높이 ${(bb.max.y - bb.min.y).toFixed(2)}mm`,
+    )
+  }
+
+  // V 프롱 — 팁에서 가장 낮고(골) 양팔이 올라가는 V자.
+  for (const shape of ['pear', 'marquise'] as StoneShape[]) {
+    const lay = buildStones({ ...DEFAULT_DESIGN.stone, shape, setting: 'prong4', sizeMm: 6, count: 1 }, geoRing)
+    const crownH = 6 * 0.155
+    for (let i = 0; i < lay.info.prongs!.vProngs; i++) {
+      const g = lay.metals[i].geometry
+      const pos = g.getAttribute('position') as THREE.BufferAttribute
+      const hx = Math.max(...stoneOutlineMm(shape, 6).map((p) => Math.abs(p[0])))
+      let valleyTop = 0
+      let armTop = 0
+      for (let k = 0; k < pos.count; k++) {
+        const x = Math.abs(pos.getX(k))
+        const y = pos.getY(k)
+        if (x < hx * 0.25) valleyTop = Math.max(valleyTop, y)
+        if (x > hx * 0.8) armTop = Math.max(armTop, y)
+      }
+      check(
+        `${shape} V 프롱 ${i + 1}: 골이 낮고 양팔이 높은 V자`,
+        valleyTop < armTop - crownH * 0.1 && valleyTop < crownH * 0.3,
+        `골 ${valleyTop.toFixed(2)}mm < 팔 ${armTop.toFixed(2)}mm (크라운 ${crownH.toFixed(2)}mm)`,
+      )
+      check(
+        `${shape} V 프롱 ${i + 1}: 팔이 거들 위로 올라와 크라운을 잡는다`,
+        armTop > crownH * 0.22 && armTop < crownH * 0.75,
+        `팔 꼭대기 ${armTop.toFixed(2)}mm`,
+      )
+      g.computeBoundingBox()
+      check(
+        `${shape} V 프롱 ${i + 1}: 팁 밖으로 크게 삐져나오지 않는다`,
+        g.boundingBox!.max.x < hx + 0.35,
+        `max x ${g.boundingBox!.max.x.toFixed(2)}mm ≤ 팁 ${hx.toFixed(2)}mm + 0.35mm`,
+      )
+    }
+  }
+
+  // 베이젤 — 벽 두께가 실무 범위(0.25~0.5mm), 윗면은 거들 바로 위(크라운은 드러남).
+  for (const sizeMm of [4, 6]) {
+    const lay = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'bezel', sizeMm, count: 1 }, geoRing)
+    const wall = lay.metals[0].geometry
+    wall.computeBoundingBox()
+    const bb = wall.boundingBox!
+    check(
+      `베젤 ${sizeMm}mm: 벽 높이가 크라운의 일부만 덮는다`,
+      bb.max.y > 0 && bb.max.y < sizeMm * 0.155 * 0.4,
+      `벽 윗면 ${bb.max.y.toFixed(2)}mm (크라운 ${(sizeMm * 0.155).toFixed(2)}mm)`,
+    )
+  }
+}
+
 console.log('\n── 금속 6종 중량 (KS12 · 폭4.0 · 두께1.8 돔) ──')
 {
   const design: Design = DEFAULT_DESIGN
