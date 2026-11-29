@@ -139,8 +139,8 @@ export function outsideRadiusAt(outside: OutsideProfile, a: number, hw: number, 
       return edge + (t - edge) * (1 - k)
     }
     case 'halfRoundEdge': {
-      // 반원 모서리 — 평평한 바깥면 + 1/4 원으로 크게 둥글린 모서리
-      const rc = Math.min(t * 0.55, hw * 0.62)
+      // 반원 모서리 — 넓은 평평한 바깥면 + 작은 1/4 원으로 둥글린 모서리
+      const rc = Math.min(t * 0.32, hw * 0.28)
       const d = Math.abs(a) - (hw - rc)
       if (d <= 0) return t
       const s = Math.min(1, d / rc)

@@ -9,7 +9,7 @@
 import * as THREE from 'three'
 import { deflateSync } from 'node:zlib'
 import { writeFileSync, mkdirSync } from 'node:fs'
-import { buildRing, outsideRadiusAt } from '../src/core/ring'
+import { buildProfile, buildRing, outsideRadiusAt } from '../src/core/ring'
 import { buildStones, type MeshPart } from '../src/core/stones'
 import { GEMS, METALS, surfaceTexture } from '../src/core/catalog'
 import { buildSurfaceMaps, textureRepeat, sampleNormal, sampleRoughness, type SurfaceMaps } from '../src/core/surface'
@@ -286,6 +286,38 @@ function shadeGem(
   )
 }
 
+
+/** 단면을 x 축으로 길게 밀어 만든 '단면 견본' — 도감처럼 단면 모양을 그대로 보여 줍니다. */
+function extrudeSection(points: [number, number][], x0: number, x1: number): THREE.BufferGeometry {
+  const n = points.length
+  const pos: number[] = []
+  const idx: number[] = []
+  for (const x of [x0, x1]) for (const [r, a] of points) pos.push(x, r, a)
+  for (let i = 0; i < n; i++) {
+    const i2 = (i + 1) % n
+    idx.push(i, i2, n + i, i2, n + i2, n + i)
+  }
+  const cr = points.reduce((s2, p) => s2 + p[0], 0) / n
+  const ca = points.reduce((s2, p) => s2 + p[1], 0) / n
+  for (const side of [0, 1]) {
+    const x = side === 0 ? x0 : x1
+    const ci = pos.length / 3
+    pos.push(x, cr, ca)
+    const base = side * n
+    for (let i = 0; i < n; i++) {
+      const i2 = (i + 1) % n
+      if (side === 0) idx.push(ci, base + i2, base + i)
+      else idx.push(ci, base + i, base + i2)
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  geo.setIndex(idx)
+  geo.computeVertexNormals()
+  geo.computeBoundingSphere()
+  return geo
+}
+
 /* ── 씬 ─────────────────────────────────────────────── */const outDir = process.argv[2] ?? '/workspace/tmp/v10'
 mkdirSync(outDir, { recursive: true })
 
@@ -295,12 +327,21 @@ interface Case {
   stone?: Partial<StoneParams>
   views: View[]
   texture?: SurfaceTextureId
+  /** 단면 견본 모드 — 반지 대신 단면을 길게 밀어 그립니다 */
+  section?: boolean
 }
 
 const baseBand = DEFAULT_DESIGN.band
 
 function scene(c: Case): { tris: Tri[]; maps: SurfaceMaps | null; repeat: { x: number; y: number } } {
   const bandParams = { ...baseBand, ...(c.band ?? {}) }
+  if (c.section) {
+    const prof = buildProfile(bandParams)
+    const geo = extrudeSection(prof.points as [number, number][], -13, 13)
+    const tris: Tri[] = []
+    collect([{ geometry: geo, matrix: new THREE.Matrix4() }], new THREE.Color(METALS.gold18k.color), true, tris)
+    return { tris, maps: null, repeat: { x: 1, y: 1 } }
+  }
   const design: Design = { ...DEFAULT_DESIGN, band: bandParams, stone: { ...DEFAULT_DESIGN.stone, ...(c.stone ?? {}) } }
   let band = buildRing(bandParams)
   const stones = buildStones(design.stone, {
@@ -389,9 +430,10 @@ const cases: Case[] = [
   { name: '12-texture-ice', texture: 'ice', stone: { count: 0 }, views: [alongView(16), topClose(14, 0.35, 0.3)] },
   { name: '13-texture-satin', texture: 'satin', stone: { count: 0 }, views: [alongView(16)] },
   { name: '14-texture-florentine', texture: 'florentine', stone: { count: 0 }, views: [alongView(16)] },
-  { name: '15-profile-knife-edge', band: { outside: 'knifeEdge', widthMm: 5 }, texture: 'polish', stone: { count: 0 }, views: [{ eye: new THREE.Vector3(30, 4, 8), target: new THREE.Vector3(0, 1, 0), fov: 26 }] },
-  { name: '16-profile-scooped', band: { inside: 'scooped', widthMm: 5 }, texture: 'matte', stone: { count: 0 }, views: [{ eye: new THREE.Vector3(26, 6, 14), target: new THREE.Vector3(0, 2, 0), fov: 26 }] },
-  { name: '17-profile-halfround-edge', band: { outside: 'halfRoundEdge', widthMm: 5 }, texture: 'polish', stone: { count: 0 }, views: [{ eye: new THREE.Vector3(30, 4, 8), target: new THREE.Vector3(0, 1, 0), fov: 26 }] },
+  { name: '15-section-knife-edge', section: true, band: { outside: 'knifeEdge', widthMm: 5, thicknessMm: 2 }, texture: 'polish', stone: { count: 0 }, views: [{ eye: new THREE.Vector3(30, 7, 7), target: new THREE.Vector3(9, 1, 0), fov: 22 }] },
+  { name: '16-section-scooped', section: true, band: { outside: 'halfRound', inside: 'scooped', widthMm: 5, thicknessMm: 2 }, texture: 'matte', stone: { count: 0 }, views: [{ eye: new THREE.Vector3(30, 9, 7), target: new THREE.Vector3(9, 1, 0), fov: 22 }] },
+  { name: '17-section-halfround-edge', section: true, band: { outside: 'halfRoundEdge', widthMm: 5, thicknessMm: 2 }, texture: 'polish', stone: { count: 0 }, views: [{ eye: new THREE.Vector3(30, 7, 7), target: new THREE.Vector3(9, 1, 0), fov: 22 }] },
+  { name: '18-section-flat-comfort', section: true, band: { outside: 'flat', inside: 'comfort', widthMm: 5, thicknessMm: 2 }, texture: 'polish', stone: { count: 0 }, views: [{ eye: new THREE.Vector3(30, 7, 7), target: new THREE.Vector3(9, 1, 0), fov: 22 }] },
 ]
 
 const only = process.env.ONLY
