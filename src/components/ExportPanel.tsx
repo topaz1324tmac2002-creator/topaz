@@ -98,7 +98,8 @@ export function ExportPanel({ metrics, onExportSTL }: Props): JSX.Element {
           </button>
         </div>
         <p className="field-hint">
-          파일명 예: ring_KS{design.band.sizeKR}_{design.band.profile}_w{design.band.widthMm.toFixed(1)}_t
+          파일명 예: ring_KS{design.band.sizeKR}_{design.band.twist ? `${design.band.outside}-twist` : design.band.outside}_w
+          {design.band.widthMm.toFixed(1)}_t
           {design.band.thicknessMm.toFixed(1)}_v1.stl · 슬라이서에서 mm 단위로 열립니다(Z-up).
         </p>
       </Section>

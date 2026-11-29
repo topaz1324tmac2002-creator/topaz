@@ -6,10 +6,40 @@
  * 단위는 항상 mm / g 입니다.
  */
 
+/* ── 밴드 단면 프로파일 ─────────────────────────────────────────
+ * 실무 도감(IMG_2455)의 표기 그대로 바깥면(Outside)과 안쪽면(Inside)을 따로 고릅니다.
+ *  · 바깥: 평면(Flat) · 반원(Half-Round) · 나이프 에지(Knife-Edge) · 반원 모서리(Half-Round Edge)
+ *  · 안쪽: 라이트 컴포트 핏 · 컴포트 핏 · 헤비 컴포트 핏 · 스쿱(Scooped)
+ */
+export type OutsideProfile = 'flat' | 'halfRound' | 'knifeEdge' | 'halfRoundEdge'
+export type InsideProfile = 'lightComfort' | 'comfort' | 'heavyComfort' | 'scooped'
+/** @deprecated 이전 저장값(profile) 호환용 — 새 설계는 outside/inside 를 씁니다. */
 export type ProfileId = 'dome' | 'flat' | 'bevel' | 'twist'
 export type ComfortFit = 'off' | 'soft' | 'strong'
+
+/** 밴드 바깥면 질감 — 실무 도감(IMG_2456)의 마감 9종 */
+export type SurfaceTextureId =
+  | 'polish'
+  | 'matte'
+  | 'hammered'
+  | 'satin'
+  | 'stone'
+  | 'diamondDust'
+  | 'diamondCut'
+  | 'florentine'
+  | 'ice'
+
 export type StoneShape = 'round' | 'oval' | 'pear' | 'marquise' | 'emerald' | 'cabochon'
-export type SettingType = 'prong4' | 'prong6' | 'bezel' | 'halo' | 'channel' | 'flush'
+export type SettingType =
+  | 'prong4'
+  | 'prong6'
+  | 'sharedProng'
+  | 'bezel'
+  | 'halo'
+  | 'channel'
+  | 'barChannel'
+  | 'pave'
+  | 'flush'
 export type GemId = 'diamond' | 'ruby' | 'sapphire' | 'citrine' | 'topaz' | 'blackDiamond'
 export type MetalId = 'gold18k' | 'gold14k' | 'rose18k' | 'white18k' | 'silver925' | 'pt950'
 export type EnvironmentId = 'studio' | 'softbox' | 'dark'
@@ -24,10 +54,18 @@ export interface BandParams {
   widthMm: number
   /** 밴드 두께 mm */
   thicknessMm: number
-  /** 단면 프로파일 */
-  profile: ProfileId
-  /** 내부 컴포트 핏 */
-  comfort: ComfortFit
+  /** 바깥면 단면 */
+  outside: OutsideProfile
+  /** 안쪽면 단면 */
+  inside: InsideProfile
+  /** 나선 리브(로프형) 장식 — 어떤 바깥면 위에도 얹을 수 있습니다 */
+  twist: boolean
+  /** 바깥면 마감 질감 */
+  texture: SurfaceTextureId
+  /** @deprecated 이전 저장값 호환용 */
+  profile?: ProfileId
+  /** @deprecated 이전 저장값 호환용 */
+  comfort?: ComfortFit
 }
 
 export interface StoneParams {
@@ -102,8 +140,10 @@ export const DEFAULT_DESIGN: Design = {
     sizeKR: 12,
     widthMm: 4,
     thicknessMm: 1.8,
-    profile: 'dome',
-    comfort: 'soft',
+    outside: 'halfRound',
+    inside: 'comfort',
+    twist: false,
+    texture: 'polish',
   },
   stone: {
     shape: 'round',

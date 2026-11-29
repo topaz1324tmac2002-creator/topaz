@@ -363,6 +363,22 @@ input[type='range']::-moz-range-thumb {
   padding: 0 8px;
 }
 
+
+/* 질감 9종처럼 항목이 아주 많은 그룹 — 세 열로 나눠 긴 한글 라벨도 잘리지 않게 */
+.segmented.is-dense {
+  flex-wrap: wrap;
+}
+
+.segmented.is-dense .seg {
+  flex: 1 1 calc(33.333% - 4px);
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 5px;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .seg {
   flex: 1;
   min-height: 40px;

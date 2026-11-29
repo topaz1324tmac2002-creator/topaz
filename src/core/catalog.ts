@@ -7,12 +7,15 @@ import type {
   EnvironmentId,
   Gem,
   GemId,
+  InsideProfile,
   Metal,
   MetalId,
+  OutsideProfile,
   ProfileId,
   SettingType,
   StoneCut,
   StoneShape,
+  SurfaceTextureId,
 } from './types'
 
 export const METALS: Record<MetalId, Metal> = {
@@ -55,12 +58,187 @@ export const GEMS: Record<GemId, Gem> = {
 
 export const GEM_ORDER: GemId[] = ['diamond', 'ruby', 'sapphire', 'citrine', 'topaz', 'blackDiamond']
 
-export const PROFILES: { id: ProfileId; label: string; hint: string }[] = [
-  { id: 'dome', label: '돔', hint: '바깥면이 볼록한 기본형. 가장 흔한 결혼반지 단면' },
-  { id: 'flat', label: '평면', hint: '각진 모서리의 클래식한 플랫 밴드' },
-  { id: 'bevel', label: '각진', hint: '바깥 모서리를 깎은 베벨(나이프) 단면' },
-  { id: 'twist', label: '트위스트', hint: '바깥면이 나선으로 꼬인 로프형 밴드. 안쪽은 매끈한 원통으로 유지됩니다' },
+export const OUTSIDE_PROFILES: { id: OutsideProfile; label: string; en: string; hint: string }[] = [
+  { id: 'flat', label: '평면', en: 'Flat', hint: '바깥면이 평평하고 모서리만 살짝 깎은 클래식 단면 — 가장 단단하고 물량이 많은 형태' },
+  { id: 'halfRound', label: '반원', en: 'Half-Round', hint: '바깥면이 둥글게 부푼 기본형 — 빛이 고르게 흐르고 착용감이 좋아 결혼반지에 가장 많이 씁니다' },
+  { id: 'knifeEdge', label: '나이프 에지', en: 'Knife-Edge', hint: '바깥면 중앙에 능선이 선 삼각 단면 — 빛을 날카롭게 반사합니다' },
+  { id: 'halfRoundEdge', label: '반원 모서리', en: 'Half-Round Edge', hint: '평평한 바깥면의 모서리를 크게 둥글린 단면 — 부드러우면서도 면이 넓습니다' },
 ]
+
+/** 이전 저장값(profile) → 새 단면 (불러오기 호환) */
+export function migrateProfile(profile: ProfileId | undefined): { outside: OutsideProfile; twist: boolean } {
+  switch (profile) {
+    case 'flat':
+      return { outside: 'flat', twist: false }
+    case 'bevel':
+      return { outside: 'knifeEdge', twist: false }
+    case 'twist':
+      return { outside: 'halfRound', twist: true }
+    default:
+      return { outside: 'halfRound', twist: false }
+  }
+}
+
+export const INSIDE_PROFILES: { id: InsideProfile; label: string; en: string; hint: string }[] = [
+  { id: 'lightComfort', label: '라이트 컴포트', en: 'Light Comfort-Fit', hint: '안쪽 모서리를 살짝만 둥글린 기본 안쪽면 — 손가락에 닿는 면적이 넓습니다' },
+  { id: 'comfort', label: '컴포트', en: 'Comfort-Fit', hint: '안쪽 모서리를 둥글려 끼고 벗기 쉽게 한 표준 컴포트 핏' },
+  { id: 'heavyComfort', label: '헤비 컴포트', en: 'Heavy Comfort-Fit', hint: '안쪽을 크게 둥글린 두꺼운 밴드용 — 무게가 손가락에 고르게 퍼집니다' },
+  { id: 'scooped', label: '스쿱', en: 'Scooped', hint: '안쪽면을 오목하게 파낸 형태 — 금속은 줄고 손가락이 닿는 가장자리만 남아 가볍습니다' },
+]
+
+/** 안쪽면 모서리 라운드 계수 — light < comfort < heavy */
+export const INSIDE_ROUND: Record<InsideProfile, number> = {
+  lightComfort: 0.35,
+  comfort: 0.62,
+  heavyComfort: 1,
+  scooped: 0.28,
+}
+
+/** 스쿱 파낸 깊이 계수(밴드 두께 대비) */
+export const SCOOP_DEPTH_K = 0.16
+
+/** 이전 저장값(comfort) → 새 안쪽면 */
+export function migrateComfort(comfort: ComfortFit | undefined): InsideProfile {
+  if (comfort === 'off') return 'lightComfort'
+  if (comfort === 'strong') return 'heavyComfort'
+  return 'comfort'
+}
+
+/* ── 밴드 바깥면 질감 9종 (IMG_2456) ──
+ * roughness·clearcoat·normalScale 은 PBR 재질 값입니다. 실제 요철은 surface.ts 가
+ * 외부 파일 없이 절차적으로 만드는 노멀·러프니스 맵이 담당합니다.
+ */
+export const SURFACE_TEXTURES: {
+  id: SurfaceTextureId
+  label: string
+  en: string
+  hint: string
+  roughness: number
+  clearcoat: number
+  clearcoatRoughness: number
+  /** 노멀맵 세기 */
+  normalScale: number
+  /** 무늬 1겹이 차지하는 크기(mm) — uv 가 mm 단위라 반복 횟수를 여기서 정합니다 */
+  patternMm: number
+  /** 요철의 실제 높이(mm) — 노멀맵 기울기를 물리 크기로 환산합니다 */
+  heightMm: number
+  /** 맵을 쓰지 않는 매끈한 마감 */
+  smooth?: boolean
+}[] = [
+  {
+    id: 'polish',
+    label: '유광',
+    en: 'High Polish',
+    hint: '거울처럼 반사되는 광택 — 요철 없이 매끈합니다(도감의 High Polish)',
+    roughness: 0.06,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.12,
+    normalScale: 0,
+    patternMm: 1,
+    heightMm: 0,
+    smooth: true,
+  },
+  {
+    id: 'matte',
+    label: '무광',
+    en: 'Matte',
+    hint: '반사를 낮춘 부드러운 무광 — 미세한 모래알 요철이 빛을 흩습니다(Matte)',
+    roughness: 0.42,
+    clearcoat: 0.05,
+    clearcoatRoughness: 0.5,
+    normalScale: 0.45,
+    patternMm: 0.9,
+    heightMm: 0.012,
+  },
+  {
+    id: 'hammered',
+    label: '해머드',
+    en: 'Hammered',
+    hint: '망치로 두드린 오목한 면들이 겹친 수공예 질감 — 면 경계마다 빛이 갈립니다(Hammered)',
+    roughness: 0.2,
+    clearcoat: 0.3,
+    clearcoatRoughness: 0.18,
+    normalScale: 1.15,
+    patternMm: 3.2,
+    heightMm: 0.16,
+  },
+  {
+    id: 'satin',
+    label: '새틴',
+    en: 'Satin',
+    hint: '한 방향으로 결이 흐르는 브러시 마감 — 둘레 방향 결이 매끈하게 흐릅니다(Satin)',
+    roughness: 0.3,
+    clearcoat: 0.12,
+    clearcoatRoughness: 0.3,
+    normalScale: 0.5,
+    patternMm: 1.6,
+    heightMm: 0.01,
+  },
+  {
+    id: 'stone',
+    label: '스톤',
+    en: 'Stone',
+    hint: '표면석처럼 알갱이가 살아 있는 거친 무광 질감 — 빛이 넓게 퍼집니다(Stone)',
+    roughness: 0.46,
+    clearcoat: 0.04,
+    clearcoatRoughness: 0.6,
+    normalScale: 1.0,
+    patternMm: 1.8,
+    heightMm: 0.05,
+  },
+  {
+    id: 'diamondDust',
+    label: '다이아몬드 더스팅',
+    en: 'Diamond Dusting',
+    hint: '미세한 다이아몬드 가루를 뿌린 듯 작은 반짝임이 깔린 마감(Diamond Dusting)',
+    roughness: 0.14,
+    clearcoat: 1,
+    clearcoatRoughness: 0.04,
+    normalScale: 0.9,
+    patternMm: 0.7,
+    heightMm: 0.05,
+  },
+  {
+    id: 'diamondCut',
+    label: '다이아몬드 컷',
+    en: 'Diamond Cut',
+    hint: '일정한 각도로 깎아낸 큰 패싯이 빛을 조각내는 마감(Diamond Cut)',
+    roughness: 0.1,
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.1,
+    normalScale: 1.35,
+    patternMm: 2.6,
+    heightMm: 0.22,
+  },
+  {
+    id: 'florentine',
+    label: '플로렌틴',
+    en: 'Florentine',
+    hint: '가는 사선이 교차하는 플로렌스식 조각 마감 — 고급스러운 선 결이 돕니다(Florentine)',
+    roughness: 0.26,
+    clearcoat: 0.2,
+    clearcoatRoughness: 0.22,
+    normalScale: 0.85,
+    patternMm: 2.2,
+    heightMm: 0.035,
+  },
+  {
+    id: 'ice',
+    label: '아이스 텍스처',
+    en: 'Ice Texture',
+    hint: '얼음 결정처럼 각진 단면이 무작위로 어긋난 질감 — 반짝임이 방향마다 다릅니다(Ice Texture)',
+    roughness: 0.18,
+    clearcoat: 0.6,
+    clearcoatRoughness: 0.08,
+    normalScale: 1.0,
+    patternMm: 2.2,
+    heightMm: 0.12,
+  },
+]
+
+export function surfaceTexture(id: SurfaceTextureId): (typeof SURFACE_TEXTURES)[number] {
+  return SURFACE_TEXTURES.find((s) => s.id === id) ?? SURFACE_TEXTURES[0]
+}
 
 export const COMFORT: { id: ComfortFit; label: string; k: number }[] = [
   { id: 'off', label: '끔', k: 0 },
@@ -89,9 +267,24 @@ export function stoneDimensions(shape: StoneShape, sizeMm: number): { width: num
 export const SETTINGS: { id: SettingType; label: string; hint: string }[] = [
   { id: 'prong4', label: '프롱 4', hint: '프롱: 금속 다리 4개로 스톤을 잡습니다. 빛이 잘 들어가 반짝임이 좋습니다.' },
   { id: 'prong6', label: '프롱 6', hint: '프롱: 다리 6개. 큰 스톤을 더 단단히 잡습니다.' },
+  {
+    id: 'sharedProng',
+    label: '공유 프롱',
+    hint: '공유 프롱: 스톤을 한 줄로 세우고 이웃한 두 스톤이 프롱 한 쌍을 함께 씁니다 — 같은 크기 스톤을 촘촘히(도감의 Shared Prong).',
+  },
   { id: 'bezel', label: '베젤', hint: '베젤: 스톤 둘레를 금속 테로 감쌉니다. 프롱보다 안전하지만 스톤이 작아 보입니다.' },
   { id: 'halo', label: '헤일로', hint: '헤일로: 센터 스톤 둘레를 같은 윤곽의 작은 메레 스톤이 감쌉니다. 스톤이 크게 보입니다.' },
   { id: 'channel', label: '채널', hint: '채널: 두 개의 금속 벽 사이에 작은 스톤을 나란히 물려 넣습니다(숄더 장식).' },
+  {
+    id: 'barChannel',
+    label: '바 채널',
+    hint: '바 채널: 채널 홈 안 스톤 사이마다 가로 막대(바)를 세워 스톤을 하나씩 잡습니다 — 채널보다 스톤이 단단히 고정됩니다(도감의 Bar Channel).',
+  },
+  {
+    id: 'pave',
+    label: '파베',
+    hint: '파베: 밴드 상단에 2~3줄 메레 스톤을 지그재그로 파묻고, 양옆 테두리 레일과 스톤 사이 공유 비드로 잡습니다 — 밴드 표면이 그대로 세팅이 됩니다(도감의 Pavé).',
+  },
   {
     id: 'flush',
     label: '플러쉬',

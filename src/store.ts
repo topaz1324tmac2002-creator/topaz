@@ -8,6 +8,7 @@ import {
   type MetalId,
   type StoneParams,
 } from './core/types'
+import { migrateComfort, migrateProfile } from './core/catalog'
 
 export type TabId = 'band' | 'stone' | 'engrave' | 'material' | 'export'
 export type ToastKind = 'info' | 'warn' | 'error' | 'ok'
@@ -32,7 +33,7 @@ function loadSaved(): Design {
     if (!raw) return DEFAULT_DESIGN
     const parsed = JSON.parse(raw) as Partial<Design>
     return {
-      band: { ...DEFAULT_DESIGN.band, ...(parsed.band ?? {}) },
+      band: migrateBand(parsed.band),
       stone: { ...DEFAULT_DESIGN.stone, ...(parsed.stone ?? {}) },
       engraving: { ...DEFAULT_DESIGN.engraving, ...(parsed.engraving ?? {}) },
       metal: parsed.metal ?? DEFAULT_DESIGN.metal,
@@ -41,6 +42,22 @@ function loadSaved(): Design {
   } catch {
     return DEFAULT_DESIGN
   }
+}
+
+/** 이전 버전 저장값(profile·comfort)을 새 단면 모델(outside·inside·twist·texture)로 옮깁니다. */
+function migrateBand(saved: Partial<BandParams> | undefined): BandParams {
+  const b = saved ?? {}
+  const fromProfile = migrateProfile(b.profile)
+  const band: BandParams = {
+    sizeKR: b.sizeKR ?? DEFAULT_DESIGN.band.sizeKR,
+    widthMm: b.widthMm ?? DEFAULT_DESIGN.band.widthMm,
+    thicknessMm: b.thicknessMm ?? DEFAULT_DESIGN.band.thicknessMm,
+    outside: b.outside ?? fromProfile.outside,
+    inside: b.inside ?? migrateComfort(b.comfort),
+    twist: b.twist ?? fromProfile.twist,
+    texture: b.texture ?? DEFAULT_DESIGN.band.texture,
+  }
+  return band
 }
 
 function scheduleSave(design: Design): void {

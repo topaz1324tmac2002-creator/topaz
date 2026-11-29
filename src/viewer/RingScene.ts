@@ -5,10 +5,11 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { buildProfile, buildRing, type RingBuild, type TwistSpec } from '../core/ring'
+import { buildProfile, buildRing, outsideRadiusAt, type RingBuild, type TwistSpec } from '../core/ring'
 import { buildStones, type MeshPart } from '../core/stones'
+import { buildSurfaceMaps, textureRepeat } from '../core/surface'
 import { buildEngraving, makeEngravingMaterial } from '../core/engraving'
-import { GEMS, METALS } from '../core/catalog'
+import { GEMS, METALS, surfaceTexture } from '../core/catalog'
 import { buildBinarySTL, countTriangles, stlFileName, type StlPart } from '../core/stl'
 import { measure, type MeasureResult } from '../core/measure'
 import type { Design, EnvironmentId, Gem, MetalId } from '../core/types'
@@ -52,6 +53,9 @@ export class RingScene {
   private bandMesh: THREE.Mesh | null = null
   private bandMaterial: THREE.MeshPhysicalMaterial
   private gemMaterial: THREE.MeshPhysicalMaterial
+  private surfaceNormal: THREE.DataTexture | null = null
+  private surfaceRough: THREE.DataTexture | null = null
+  private surfaceId = ''
   private gemMeshes: THREE.Mesh[] = []
   private metalMeshes: THREE.Mesh[] = []
   private engravingMesh: THREE.Mesh | null = null
@@ -157,6 +161,7 @@ export class RingScene {
     this.applyEnvironment(design.environment)
     this.setHighQuality(this.highQuality)
     this.rebuild({ refit: true, then: null })
+    this.applySurface(design)
 
     this.resizeObserver = new ResizeObserver(() => this.resize())
     this.resizeObserver.observe(container)
@@ -179,8 +184,9 @@ export class RingScene {
       sizeChanged ||
       widthChanged ||
       design.band.thicknessMm !== prev.band.thicknessMm ||
-      design.band.profile !== prev.band.profile ||
-      design.band.comfort !== prev.band.comfort ||
+      design.band.outside !== prev.band.outside ||
+      design.band.inside !== prev.band.inside ||
+      design.band.twist !== prev.band.twist ||
       stoneKey(design) !== stoneKey(prev) ||
       design.engraving.enabled !== prev.engraving.enabled ||
       design.engraving.text !== prev.engraving.text ||
@@ -190,6 +196,7 @@ export class RingScene {
     const gemChanged = design.stone.gem !== prev.stone.gem
     const metalChanged = design.metal !== prev.metal
     const envChanged = design.environment !== prev.environment
+    const textureChanged = design.band.texture !== prev.band.texture
     this.design = design
 
     // 각인을 켜거나 안/바깥을 바꾸면 각인 면이 보이는 뷰로 부드럽게 이동합니다.
@@ -208,6 +215,7 @@ export class RingScene {
     if (metalChanged) this.applyMetal(design.metal)
     if (gemChanged) this.applyGem(design.stone.gem)
     if (envChanged) this.applyEnvironment(design.environment)
+    if (textureChanged || sizeChanged || widthChanged) this.applySurface(design)
   }
 
   /** 카메라를 지정한 프리셋으로 옮깁니다. */
@@ -258,7 +266,7 @@ export class RingScene {
 
     const name = stlFileName({
       sizeKR: this.design.band.sizeKR,
-      profile: this.design.band.profile,
+      profile: this.design.band.twist ? `${this.design.band.outside}-twist` : this.design.band.outside,
       widthMm: this.design.band.widthMm,
       thicknessMm: this.design.band.thicknessMm,
     })
@@ -279,6 +287,8 @@ export class RingScene {
     this.renderer.domElement.removeEventListener('wheel', this.cancelViewAnim)
     this.controls.dispose()
     this.clearModel()
+    this.surfaceNormal?.dispose()
+    this.surfaceRough?.dispose()
     this.pmrem.dispose()
     this.bandMaterial.dispose()
     this.gemMaterial.dispose()
@@ -334,6 +344,9 @@ export class RingScene {
       profileRadial: band.profileMaxRadial,
       widthMm: this.design.band.widthMm,
       thicknessMm: this.design.band.thicknessMm,
+      outerRadiusAt: (axial) =>
+        band.innerRadiusMm +
+        outsideRadiusAt(this.design.band.outside, axial, this.design.band.widthMm / 2, this.design.band.thicknessMm),
     })
     if (stones.pockets.length > 0) {
       band.geometry.dispose()
@@ -391,6 +404,8 @@ export class RingScene {
     if (first || opts.refit) this.fitCamera()
     if (first) this.applyView('front', false)
     if (opts.then) this.applyView(opts.then, true)
+    // 밴드가 새로 만들어졌으면 질감 맵의 반복 횟수(둘레)도 다시 맞춥니다.
+    this.applySurface(this.design)
     // 어떤 경로로 재구성했든 화면을 다시 그려야 합니다(스톤 개수·모양·세팅 변경은
     // 카메라가 그대로라 렌더 온디맨드가 발화하지 않습니다).
     this.needsRender = true
@@ -431,7 +446,9 @@ export class RingScene {
   private applyMetal(metalId: MetalId): void {
     const metal = METALS[metalId]
     this.bandMaterial.color.setHex(metal.color)
-    this.bandMaterial.roughness = metal.roughness
+    // 질감 맵을 쓰는 마감은 러프니스맵 × 1 로 계산되므로 재질 거칠기는 1 로 둡니다.
+    const tex = surfaceTexture(this.design.band.texture)
+    this.bandMaterial.roughness = tex.smooth ? metal.roughness : 1
     this.bandMaterial.needsUpdate = true
     this.needsRender = true
     if (this.engravingMesh) {
@@ -439,6 +456,89 @@ export class RingScene {
       mat.color.setHex(metal.color).multiplyScalar(0.4)
       mat.needsUpdate = true
     }
+  }
+
+  /**
+   * 바깥면 질감 — 절차적으로 만든 노멀·러프니스 맵을 금속 재질에 붙입니다.
+   * (외부 이미지 요청 없이 오프라인에서도 같은 결과가 나옵니다)
+   */
+  private applySurface(design: Design): void {
+    const tex = surfaceTexture(design.band.texture)
+    const key = `${design.band.texture}:${design.band.sizeKR}`
+    if (key === this.surfaceId) return
+    this.surfaceId = key
+    this.surfaceNormal?.dispose()
+    this.surfaceRough?.dispose()
+    this.surfaceNormal = null
+    this.surfaceRough = null
+
+    const metal = METALS[design.metal]
+    if (tex.smooth) {
+      this.bandMaterial.normalMap = null
+      this.bandMaterial.roughnessMap = null
+      this.bandMaterial.roughness = metal.roughness
+      this.bandMaterial.clearcoat = tex.clearcoat
+      this.bandMaterial.clearcoatRoughness = tex.clearcoatRoughness
+      this.bandMaterial.needsUpdate = true
+      this.needsRender = true
+      return
+    }
+
+    const maps = buildSurfaceMaps(design.band.texture, this.highQuality ? 512 : 256)
+    const toRgba = (src: Uint8Array, channels: 1 | 3): Uint8Array<ArrayBuffer> => {
+      const out = new Uint8Array(new ArrayBuffer(maps.size * maps.size * 4))
+      for (let i = 0, j = 0; i < maps.size * maps.size; i++, j += 4) {
+        if (channels === 3) {
+          out[j] = src[i * 3]
+          out[j + 1] = src[i * 3 + 1]
+          out[j + 2] = src[i * 3 + 2]
+        } else {
+          out[j] = src[i]
+          out[j + 1] = src[i]
+          out[j + 2] = src[i]
+        }
+        out[j + 3] = 255
+      }
+      return out
+    }
+    const circumference = 2 * Math.PI * (this.band?.innerRadiusMm ?? 8.3)
+    const repeat = textureRepeat(tex.patternMm, circumference)
+
+    const normalTex = new THREE.DataTexture(
+      toRgba(maps.normal, 3),
+      maps.size,
+      maps.size,
+      THREE.RGBAFormat,
+      THREE.UnsignedByteType,
+    )
+    normalTex.wrapS = THREE.RepeatWrapping
+    normalTex.wrapT = THREE.RepeatWrapping
+    normalTex.repeat.set(repeat.x, repeat.y)
+    normalTex.anisotropy = 4
+    normalTex.needsUpdate = true
+
+    const roughTex = new THREE.DataTexture(
+      toRgba(maps.roughness, 1),
+      maps.size,
+      maps.size,
+      THREE.RGBAFormat,
+      THREE.UnsignedByteType,
+    )
+    roughTex.wrapS = THREE.RepeatWrapping
+    roughTex.wrapT = THREE.RepeatWrapping
+    roughTex.repeat.set(repeat.x, repeat.y)
+    roughTex.needsUpdate = true
+
+    this.surfaceNormal = normalTex
+    this.surfaceRough = roughTex
+    this.bandMaterial.normalMap = normalTex
+    this.bandMaterial.normalScale.set(tex.normalScale, tex.normalScale)
+    this.bandMaterial.roughnessMap = roughTex
+    this.bandMaterial.roughness = 1
+    this.bandMaterial.clearcoat = tex.clearcoat
+    this.bandMaterial.clearcoatRoughness = tex.clearcoatRoughness
+    this.bandMaterial.needsUpdate = true
+    this.needsRender = true
   }
 
   private applyGem(gemId: Design['stone']['gem']): void {

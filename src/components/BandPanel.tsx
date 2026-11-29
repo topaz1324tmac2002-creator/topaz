@@ -1,7 +1,14 @@
 import { useStore } from '../store'
-import { PROFILES, formatUs, innerCircumference, ksToInnerDiameter } from '../core/catalog'
+import {
+  INSIDE_PROFILES,
+  OUTSIDE_PROFILES,
+  SURFACE_TEXTURES,
+  formatUs,
+  innerCircumference,
+  ksToInnerDiameter,
+} from '../core/catalog'
 import { buildProfile } from '../core/ring'
-import { Segmented, Section, Slider, Stat } from './controls'
+import { Segmented, Section, Slider, Stat, Toggle } from './controls'
 
 export function BandPanel(): JSX.Element {
   const band = useStore((s) => s.design.band)
@@ -9,6 +16,9 @@ export function BandPanel(): JSX.Element {
 
   const innerDiameter = ksToInnerDiameter(band.sizeKR)
   const profile = buildProfile(band)
+  const outside = OUTSIDE_PROFILES.find((p) => p.id === band.outside)
+  const inside = INSIDE_PROFILES.find((p) => p.id === band.inside)
+  const texture = SURFACE_TEXTURES.find((t) => t.id === band.texture)
 
   return (
     <div className="stack">
@@ -58,23 +68,48 @@ export function BandPanel(): JSX.Element {
         />
       </Section>
 
-      <Section title="단면 프로파일" aside={<span className="badge soft">단면적 {profile.area.toFixed(2)}mm²</span>}>
+      <Section
+        title="바깥면 단면 (Outside)"
+        aside={<span className="badge soft">단면적 {profile.area.toFixed(2)}mm²</span>}
+      >
         <Segmented
-          value={band.profile}
-          options={PROFILES.map((p) => ({ value: p.id, label: p.label }))}
-          hint={PROFILES.find((p) => p.id === band.profile)?.hint}
-          onChange={(v) => patchBand({ profile: v }, 'band:profile')}
+          value={band.outside}
+          wrap
+          options={OUTSIDE_PROFILES.map((p) => ({ value: p.id, label: p.label }))}
+          hint={outside ? `${outside.en} — ${outside.hint}` : undefined}
+          onChange={(v) => patchBand({ outside: v }, 'band:outside')}
         />
+      </Section>
+
+      <Section title="안쪽면 단면 (Inside)">
         <Segmented
-          label="컴포트 핏 (안쪽 모서리 라운드)"
-          value={band.comfort}
-          options={[
-            { value: 'off', label: '끔' },
-            { value: 'soft', label: '약' },
-            { value: 'strong', label: '강' },
-          ]}
-          onChange={(v) => patchBand({ comfort: v }, 'band:comfort')}
+          value={band.inside}
+          wrap
+          options={INSIDE_PROFILES.map((p) => ({ value: p.id, label: p.label }))}
+          hint={inside ? `${inside.en} — ${inside.hint}` : undefined}
+          onChange={(v) => patchBand({ inside: v }, 'band:inside')}
         />
+        <Toggle
+          label="트위스트 (나선 리브)"
+          checked={band.twist}
+          hint="바깥면을 나선으로 꼬아 로프 모양으로 만듭니다. 안쪽은 매끈한 원통으로 유지됩니다."
+          onChange={(v) => patchBand({ twist: v }, 'band:twist')}
+        />
+      </Section>
+
+      <Section title="밴드 질감 (Surface Texture)" aside={<span className="badge">{texture?.label}</span>}>
+        <Segmented
+          value={band.texture}
+          wrap
+          dense
+          options={SURFACE_TEXTURES.map((t) => ({ value: t.id, label: t.label }))}
+          hint={texture ? `${texture.en} — ${texture.hint}` : undefined}
+          onChange={(v) => patchBand({ texture: v }, 'band:texture')}
+        />
+        <p className="field-hint">
+          질감은 외부 이미지 없이 앱이 직접 만드는 노멀·거칠기 맵으로 표현됩니다. 3D 뷰에서는 금속 반사에,
+          STL 출력에서는 무시됩니다(출력 후 세공·광택 공정으로 냅니다).
+        </p>
       </Section>
     </div>
   )

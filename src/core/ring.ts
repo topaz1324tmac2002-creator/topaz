@@ -10,8 +10,8 @@
  * → STL 내보내기·수밀(watertight) 검사·체적 계산이 실제 값으로 동작합니다.
  */
 import * as THREE from 'three'
-import type { BandParams, ComfortFit } from './types'
-import { COMFORT, ksToInnerDiameter } from './catalog'
+import type { BandParams, InsideProfile, OutsideProfile } from './types'
+import { INSIDE_ROUND, ksToInnerDiameter } from './catalog'
 
 export type Vec2 = [number, number]
 
@@ -76,8 +76,8 @@ function dedupeLoop(points: Vec2[]): Vec2[] {
   return out
 }
 
-export function comfortRadius(comfort: ComfortFit, widthMm: number, thicknessMm: number): number {
-  const k = COMFORT.find((c) => c.id === comfort)?.k ?? 0
+export function comfortRadius(inside: InsideProfile, widthMm: number, thicknessMm: number): number {
+  const k = INSIDE_ROUND[inside] ?? 0
   if (k === 0) return 0
   return k * Math.min(0.45, thicknessMm * 0.35, (widthMm / 2) * 0.3)
 }
@@ -120,62 +120,113 @@ export function twistOffset(twist: TwistSpec, theta: number, rOff: number, axial
   return { dr: twist.amp * w * Math.cos(phase), da: twist.amp * 0.3 * w * Math.sin(phase) }
 }
 
+/** 바깥면 반경 오프셋 — 축방향 위치 a(−hw~+hw)에서의 바깥면 높이(mm) */
+export function outsideRadiusAt(outside: OutsideProfile, a: number, hw: number, t: number): number {
+  const k = Math.min(1, Math.abs(a) / Math.max(1e-6, hw))
+  switch (outside) {
+    case 'flat':
+      return t
+    case 'halfRound': {
+      // 반원 — 가장자리에서 살짝 얇고 가운데가 가장 두꺼운 타원호
+      const edge = Math.max(0.28, t * 0.4)
+      return edge + (t - edge) * Math.sqrt(Math.max(0, 1 - k * k))
+    }
+    case 'knifeEdge': {
+      // 나이프 에지 — 가장자리에서 중앙 능선까지 곧게 올라가는 두 경사면
+      const edge = Math.max(0.22, t * 0.28)
+      return edge + (t - edge) * (1 - k)
+    }
+    case 'halfRoundEdge': {
+      // 반원 모서리 — 평평한 바깥면 + 1/4 원으로 크게 둥글린 모서리
+      const rc = Math.min(t * 0.55, hw * 0.62)
+      const d = Math.abs(a) - (hw - rc)
+      if (d <= 0) return t
+      const s = Math.min(1, d / rc)
+      return t - rc + Math.sqrt(Math.max(0, rc * rc - (rc * s) * (rc * s)))
+    }
+    default:
+      return t
+  }
+}
+
+/** 안쪽면 반경 오프셋 — 스쿱이면 가운데가 오목하게 파입니다(mm) */
+export function insideRadiusAt(inside: InsideProfile, a: number, hw: number, t: number): number {
+  if (inside !== 'scooped') return 0
+  const scoop = Math.max(0.12, Math.min(t * 0.3, 0.62, t - 0.9))
+  const k = Math.min(1, Math.abs(a) / Math.max(1e-6, hw))
+  return scoop * Math.pow(Math.max(0, 1 - k * k), 0.75)
+}
+
 /** 밴드 파라미터 → 단면 프로파일 2D 루프 */
 export function buildProfile(band: BandParams): ProfileResult {
   const hw = band.widthMm / 2
   const t = band.thicknessMm
-  const cf = comfortRadius(band.comfort, band.widthMm, band.thicknessMm)
+  const outside = band.outside ?? 'halfRound'
+  const inside = band.inside ?? 'comfort'
+  const cf = comfortRadius(inside, band.widthMm, band.thicknessMm)
 
-  let points: Vec2[] = []
-  let radii: number[] = []
+  // 바깥면 샘플 — 곡선인 단면만 촘촘히, 곧은 단면은 꼭짓점만 둡니다(필렛 살리기).
+  const outerA: number[] = []
+  const NO = outside === 'halfRound' ? 24 : outside === 'halfRoundEdge' ? 10 : outside === 'knifeEdge' ? 4 : 2
+  for (let k = 0; k <= NO; k++) outerA.push(-hw + (2 * hw * k) / NO)
 
-  if (band.profile === 'flat') {
-    const rc = Math.min(0.2, t * 0.22, hw * 0.22)
-    points = [
-      [0, -hw],
-      [t, -hw],
-      [t, hw],
-      [0, hw],
-    ]
-    radii = [cf, rc, rc, cf]
-  } else if (band.profile === 'bevel') {
-    const c = Math.min(hw * 0.55, t * 0.5)
-    const rc = Math.min(0.12, t * 0.15, hw * 0.15)
-    points = [
-      [0, -hw],
-      [t - c, -hw],
-      [t, -hw + c],
-      [t, hw - c],
-      [t - c, hw],
-      [0, hw],
-    ]
-    radii = [cf, rc, rc, rc, rc, cf]
-  } else {
-    // dome: 바깥면이 볼록한 기본형. (트위스트도 이 단면을 기본으로 씁니다)
-    // "두께"는 최대 두께(중앙)로 해석하고, 가장자리로 갈수록 얇아집니다(실무 관행).
-    const edge = Math.max(0.35, t * 0.55)
-    const domeH = Math.min(t - edge, hw * 0.9)
-    const N = 16
-    const arc: Vec2[] = []
-    for (let k = 0; k <= N; k++) {
-      const a = hw - (2 * hw * k) / N
-      const r = t - domeH + domeH * Math.cos((Math.PI / 2) * (a / hw))
-      arc.push([r, a])
-    }
-    points = [[0, -hw], [0, hw], ...arc]
-    radii = points.map((_, i) => {
-      if (i === 0 || i === 1) return cf
-      if (i === 2 || i === points.length - 1) return Math.min(0.1, t * 0.1)
-      return 0
-    })
+  const points: Vec2[] = []
+  const radii: number[] = []
+  outerA.forEach((a, k) => {
+    points.push([outsideRadiusAt(outside, a, hw, t), a])
+    radii.push(k === 0 || k === NO ? outerCornerRadius(outside, hw, t) : 0)
+  })
+  // 나이프 에지의 중앙 능선 — 완전한 칼날(무한히 뾰족함)은 주물이 안 되므로 작은 필렛
+  if (outside === 'knifeEdge') {
+    const mid = points.findIndex((p) => Math.abs(p[1]) < 1e-9)
+    if (mid > 0) radii[mid] = Math.min(0.12, t * 0.08, hw * 0.12)
   }
 
-  const rounded = roundPolygon(points, radii, 4)
+  // 안쪽면 — 스쿱만 곡선, 나머지는 곧은 면
+  const NI = inside === 'scooped' ? 24 : 2
+  const innerA: number[] = []
+  for (let k = 1; k < NI; k++) innerA.push(hw - (2 * hw * k) / NI)
+  points.push([insideRadiusAt(inside, hw, hw, t), hw])
+  radii.push(cf)
+  for (const a of innerA) {
+    points.push([insideRadiusAt(inside, a, hw, t), a])
+    radii.push(0)
+  }
+  points.push([insideRadiusAt(inside, -hw, hw, t), -hw])
+  radii.push(cf)
+
+  let rounded = roundPolygon(points, radii, 5)
+  // 수밀 유지: 필렛이 겹쳐 루프가 뒤집히면(면적이 0) 필렛 없이 다시 만듭니다.
+  if (polygonArea(rounded) < 1e-3) rounded = removeDuplicates(points)
+
   const baseRadial = rounded.reduce((m, p) => Math.max(m, p[0]), 0)
-  // 트위스트는 돔 단면을 기본으로 하고, 지오메트리 단계에서 나선 리브를 얹습니다.
-  const twist = band.profile === 'twist' ? twistSpec(band, baseRadial) : undefined
+  const twist = band.twist ? twistSpec(band, baseRadial) : undefined
   const maxRadial = twist ? baseRadial + twist.amp : baseRadial
   return { points: rounded, maxRadial, area: polygonArea(rounded), twist }
+}
+
+/** 바깥 모서리 필렛 — 단면 형상마다 다른 모서리 대우 */
+function outerCornerRadius(outside: OutsideProfile, hw: number, t: number): number {
+  switch (outside) {
+    case 'flat':
+      return Math.min(0.2, t * 0.18, hw * 0.3)
+    case 'knifeEdge':
+      return Math.min(0.16, t * 0.14, hw * 0.25)
+    case 'halfRoundEdge':
+      return 0.02 // 1/4 원호가 이미 모서리를 만들었습니다
+    default:
+      return 0.05
+  }
+}
+
+function removeDuplicates(points: Vec2[]): Vec2[] {
+  const out: Vec2[] = []
+  for (const p of points) {
+    const q = out[out.length - 1]
+    if (q && Math.hypot(q[0] - p[0], q[1] - p[1]) < 1e-5) continue
+    out.push(p)
+  }
+  return out
 }
 
 export function polygonArea(points: Vec2[]): number {
@@ -240,6 +291,8 @@ export function buildTubeGeometry(
   segments: number,
   twist?: TwistSpec,
   pockets: BandPocket[] = [],
+  /** uv 를 mm 단위로 만들 때 곱하는 값 (1/밴드폭) — 질감 맵이 밴드 위에서 늘어나지 않게 합니다 */
+  uvScale = 1,
 ): THREE.BufferGeometry {
   const P = profile.length
   const S = Math.max(8, Math.round(segments))
@@ -252,8 +305,6 @@ export function buildTubeGeometry(
   for (let j = 1; j < P; j++) {
     cum.push(cum[j - 1] + len(sub(profile[j], profile[j - 1])))
   }
-  const total = cum[P - 1] || 1
-
   const maxRadial = profile.reduce((m, p) => Math.max(m, p[0]), 0)
   for (let i = 0; i < S; i++) {
     const theta = (i / S) * Math.PI * 2
@@ -286,9 +337,9 @@ export function buildTubeGeometry(
       positions[k] = r * sin
       positions[k + 1] = r * cos
       positions[k + 2] = a
-      const u = (i / S) * 2
-      uvs[(i * P + j) * 2] = u
-      uvs[(i * P + j) * 2 + 1] = cum[j] / total
+      // uv 는 밴드 표면 위 실제 거리(mm) 기준 — 둘레 방향 u, 폭 방향 v.
+      uvs[(i * P + j) * 2] = theta * innerRadius * uvScale
+      uvs[(i * P + j) * 2 + 1] = cum[j] * uvScale
     }
   }
 
@@ -408,9 +459,9 @@ export function buildRing(band: BandParams, pockets: BandPocket[] = []): RingBui
   // 원주 방향 정밀도: 약 0.34mm 간격 (트위스트 리브가 부드럽게 표현될 밀도).
   // 플러쉬 자리를 파낼 때는 단차가 매끈하게 보이도록 두 배로 촘촘히 나눕니다.
   const circumference = 2 * Math.PI * innerRadiusMm
-  const stepMm = pockets.length ? 0.12 : 0.34
+  const stepMm = pockets.length ? 0.075 : 0.34
   const segments = Math.min(1200, Math.max(96, Math.round(circumference / stepMm)))
-  const geometry = buildTubeGeometry(profile.points, innerRadiusMm, segments, profile.twist, pockets)
+  const geometry = buildTubeGeometry(profile.points, innerRadiusMm, segments, profile.twist, pockets, 1 / band.widthMm)
   return {
     geometry,
     innerDiameterMm,

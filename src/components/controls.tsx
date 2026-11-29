@@ -59,6 +59,8 @@ interface SegmentedProps<T extends string> {
   hint?: string
   /** 항목이 많을 때(6개 이상) 두 줄로 나눠 라벨이 잘리지 않게 합니다 */
   wrap?: boolean
+  /** 항목이 아주 많은 그룹(질감 9종) — 세 열 · 작은 글씨 */
+  dense?: boolean
   onChange: (v: T) => void
 }
 
@@ -68,6 +70,7 @@ export function Segmented<T extends string>({
   options,
   hint,
   wrap,
+  dense,
   onChange,
 }: SegmentedProps<T>): JSX.Element {
   return (
@@ -77,7 +80,7 @@ export function Segmented<T extends string>({
           <label>{label}</label>
         </div>
       ) : null}
-      <div className={`segmented${wrap ? ' is-wrap' : ''}`} role="group">
+      <div className={`segmented${wrap ? ' is-wrap' : ''}${dense ? ' is-dense' : ''}`} role="group">
         {options.map((o) => (
           <button
             key={o.value}

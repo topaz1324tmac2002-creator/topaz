@@ -5,14 +5,15 @@
  * (three.js 지오메트리 연산만 사용하므로 Node에서 그대로 돌아갑니다.)
  */
 import * as THREE from 'three'
-import { buildProfile, buildRing } from '../src/core/ring'
+import { buildProfile, buildRing, outsideRadiusAt } from '../src/core/ring'
 import { buildStones, buildGemGeometry, buildMeleeGeometry, estimateCarat } from '../src/core/stones'
 import { surfaceRadius, ENGRAVE_STANDOFF_MM } from '../src/core/engraving'
 import { stoneOutlineMm, outlineAtAngle, outlinePerimeter, sampleOutline } from '../src/core/shapes'
 import { analyzeGeometry, measure, weightGrams } from '../src/core/measure'
 import { buildBinarySTL, countTriangles, stlFileName } from '../src/core/stl'
-import { GEMS, GEM_ORDER, METALS, SETTINGS, STONE_SHAPES, innerCircumference, innerDiameterToUs, ksToInnerDiameter } from '../src/core/catalog'
-import { DEFAULT_DESIGN, type BandParams, type Design, type ProfileId, type SettingType, type StoneShape } from '../src/core/types'
+import { GEMS, GEM_ORDER, METALS, SETTINGS, STONE_SHAPES, SURFACE_TEXTURES, innerCircumference, innerDiameterToUs, ksToInnerDiameter, surfaceTexture } from '../src/core/catalog'
+import { buildSurfaceMaps, clearSurfaceCache, sampleNormal, textureRepeat } from '../src/core/surface'
+import { DEFAULT_DESIGN, type BandParams, type Design, type InsideProfile, type OutsideProfile, type SettingType, type StoneShape, type SurfaceTextureId } from '../src/core/types'
 
 let failed = 0
 const check = (name: string, ok: boolean, detail = ''): void => {
@@ -33,32 +34,51 @@ check('KS 30호 = 내경 22.667mm', near(d30, 22.667, 1e-4), d30.toFixed(3))
 check('KS 12호 → US 약 6.2호', near(innerDiameterToUs(d12), 6.2, 0.02), innerDiameterToUs(d12).toFixed(2))
 check('KS 12호 안둘레 52.4mm', near(innerCircumference(d12), 52.36, 0.01), innerCircumference(d12).toFixed(2))
 
-console.log('\n── 단면 프로파일 (KS12 · 폭4.0 · 두께1.8) ──')
-const profiles: ProfileId[] = ['dome', 'flat', 'bevel', 'twist']
-for (const profile of profiles) {
-  const b = band({ profile })
-  const p = buildProfile(b)
-  const ring = buildRing(b)
-  const stats = analyzeGeometry(ring.geometry)
-  check(
-    `${profile}: 수밀(열린 엣지 0)`,
-    stats.openEdges === 0 && stats.nonManifoldEdges === 0,
-    `열린 엣지 ${stats.openEdges}, 비다양체 ${stats.nonManifoldEdges}, 삼각형 ${stats.triangles}`,
-  )
-  const limit = b.thicknessMm + (profile === 'twist' ? Math.min(0.45, Math.max(0.18, b.thicknessMm * 0.24)) + 1e-6 : 1e-6)
-  check(`${profile}: 최대 반경이 단면 두께 범위 안`, ring.profileMaxRadial <= limit, `${ring.profileMaxRadial.toFixed(3)}mm ≤ ${limit.toFixed(3)}mm`)
-  check(`${profile}: 단면적 > 0`, p.area > 1, `${p.area.toFixed(2)}mm²`)
-  console.log(
-    `   · ${profile}: 체적 ${(stats.volumeMm3 / 1000).toFixed(3)}cm³ · 18K ${weightGrams(stats.volumeMm3 / 1000, METALS.gold18k).toFixed(2)}g · 925 ${weightGrams(
-      stats.volumeMm3 / 1000,
-      METALS.silver925,
-    ).toFixed(2)}g`,
-  )
+console.log('\n── 바깥면 단면 4종 × 안쪽면 4종 (KS12 · 폭4.0 · 두께1.8) ──')
+const outsides: OutsideProfile[] = ['flat', 'halfRound', 'knifeEdge', 'halfRoundEdge']
+const insides: InsideProfile[] = ['lightComfort', 'comfort', 'heavyComfort', 'scooped']
+const areaByOutside = new Map<OutsideProfile, number>()
+for (const outside of outsides) {
+  for (const inside of insides) {
+    const b = band({ outside, inside })
+    const p = buildProfile(b)
+    const ring = buildRing(b)
+    const stats = analyzeGeometry(ring.geometry)
+    check(
+      `${outside}/${inside}: 수밀(열린 엣지 0)`,
+      stats.openEdges === 0 && stats.nonManifoldEdges === 0,
+      `열린 엣지 ${stats.openEdges}, 비다양체 ${stats.nonManifoldEdges}, 삼각형 ${stats.triangles}`,
+    )
+    check(`${outside}/${inside}: 최대 반경이 단면 두께 범위 안`, ring.profileMaxRadial <= b.thicknessMm + 1e-6, `${ring.profileMaxRadial.toFixed(3)}mm ≤ ${b.thicknessMm.toFixed(3)}mm`)
+    check(`${outside}/${inside}: 단면적 > 0`, p.area > 1, `${p.area.toFixed(2)}mm²`)
+    // 호수(내경)는 단면과 무관하게 정확해야 합니다 — 안쪽 최소 반경 = 내경 반경
+    const pos = ring.geometry.getAttribute('position') as THREE.BufferAttribute
+    let minR = Infinity
+    for (let i = 0; i < pos.count; i++) minR = Math.min(minR, Math.hypot(pos.getX(i), pos.getY(i)))
+    check(`${outside}/${inside}: 내경(호수) 유지`, minR - ring.innerRadiusMm < 0.06 && minR >= ring.innerRadiusMm - 1e-4, `최소 반경 ${minR.toFixed(4)}mm (내경 ${ring.innerRadiusMm.toFixed(4)}mm)`)
+    void analyzeGeometry
+    if (inside === 'comfort') areaByOutside.set(outside, p.area)
+  }
+}
+check(
+  '바깥면 4종의 단면적이 서로 구분된다',
+  new Set([...areaByOutside.values()].map((v) => v.toFixed(2))).size >= 3,
+  [...areaByOutside.entries()].map(([k, v]) => `${k} ${v.toFixed(2)}mm²`).join(' · '),
+)
+{
+  // 위그림 검사 — 안쪽면 모서리 라운드와 스쿱 파임이 실제로 다르게 나타나는지
+  const light = buildProfile(band({ outside: 'halfRound', inside: 'lightComfort' }))
+  const heavy = buildProfile(band({ outside: 'halfRound', inside: 'heavyComfort' }))
+  const scoop = buildProfile(band({ outside: 'halfRound', inside: 'scooped' }))
+  check('컴포트 핏이 강할수록 안쪽 모서리가 더 깎인다', heavy.area < light.area, `${light.area.toFixed(2)} → ${heavy.area.toFixed(2)}mm²`)
+  const maxInner = (p: { points: [number, number][] }): number => Math.max(...p.points.filter((q) => Math.abs(q[1]) < 1e-6).map((q) => q[0]))
+  check('스쿱: 안쪽면이 오목하게 파인다(가운데가 안쪽으로)', maxInner(scoop) > 0.2, `가운데 파임 ${maxInner(scoop).toFixed(2)}mm`)
+  check('스쿱 밴드도 수밀', analyzeGeometry(buildRing(band({ inside: 'scooped' })).geometry).watertight)
 }
 
 console.log('\n── 트위스트(나선 리브) 밴드 ──')
 {
-  const b = band({ profile: 'twist' })
+  const b = band({ outside: 'halfRound', twist: true })
   const ring = buildRing(b)
   const geo = ring.geometry
   const pos = geo.getAttribute('position') as THREE.BufferAttribute
@@ -96,7 +116,7 @@ console.log('\n── 트위스트(나선 리브) 밴드 ──')
 
 console.log('\n── 파푸스 정리와 대조 (평면 밴드 체적) ──')
 {
-  const b = band({ profile: 'flat', comfort: 'off' })
+  const b = band({ outside: 'flat', inside: 'lightComfort' })
   const p = buildProfile(b)
   const ring = buildRing(b)
   const stats = analyzeGeometry(ring.geometry)
@@ -108,11 +128,11 @@ console.log('\n── 파푸스 정리와 대조 (평면 밴드 체적) ──')
 
 console.log('\n── 컴포트 핏 ──')
 {
-  const off = buildProfile(band({ comfort: 'off' }))
-  const strong = buildProfile(band({ comfort: 'strong' }))
+  const off = buildProfile(band({ inside: 'lightComfort' }))
+  const strong = buildProfile(band({ inside: 'heavyComfort' }))
   check('컴포트 핏이 단면적을 줄인다(내경 유지)', strong.area < off.area && strong.area > off.area * 0.8, `${off.area.toFixed(2)} → ${strong.area.toFixed(2)}mm²`)
-  const ringOff = buildRing(band({ comfort: 'off' }))
-  const ringStrong = buildRing(band({ comfort: 'strong' }))
+  const ringOff = buildRing(band({ inside: 'lightComfort' }))
+  const ringStrong = buildRing(band({ inside: 'heavyComfort' }))
   check('컴포트 핏에서도 내경 동일', Math.abs(ringOff.innerDiameterMm - ringStrong.innerDiameterMm) < 1e-9)
   check('컴포트 핏 메쉬도 수밀', analyzeGeometry(ringStrong.geometry).watertight)
 }
@@ -217,7 +237,7 @@ console.log('\n── 스톤 & 세팅 (모양 × 세팅 조합) ──')
   const many = buildStones({ ...DEFAULT_DESIGN.stone, count: 9, sizeMm: 7 }, { outerRadiusMm: ring.outerRadiusMm })
   check('과밀 배치 시 경고 발생', many.warnings.length > 0, many.warnings[0]?.slice(0, 40))
 
-  const settings: SettingType[] = ['prong4', 'prong6', 'bezel', 'halo', 'channel']
+  const settings: SettingType[] = ['prong4', 'prong6', 'sharedProng', 'bezel', 'halo', 'channel', 'barChannel', 'pave', 'flush']
   const shapes: StoneShape[] = ['round', 'oval', 'pear', 'marquise', 'emerald', 'cabochon']
   for (const setting of settings) {
     const label = SETTINGS.find((s) => s.id === setting)!.label
@@ -229,7 +249,11 @@ console.log('\n── 스톤 & 세팅 (모양 × 세팅 조합) ──')
       const layout = buildStones({ ...DEFAULT_DESIGN.stone, shape, setting, count: 1, sizeMm: 5 }, { outerRadiusMm: ring.outerRadiusMm })
       gemTotal += layout.gems.length
       metalTotal += layout.metals.length
-      const metalOk = layout.metals.length > 0 && layout.metals.every((m) => analyzeGeometry(m.geometry).watertight)
+      // 플러쉬는 금속 부품 대신 밴드에 자리(pocket)를 팝니다 — 금속부 검사에서 제외합니다.
+      const metalOk =
+        setting === 'flush'
+          ? layout.metals.length === 0 && layout.pockets.length > 0
+          : layout.metals.length > 0 && layout.metals.every((m) => analyzeGeometry(m.geometry).watertight)
       // 보석 검증은 "퇴화하지 않았는가"(수밀 + 0보다 확실히 큰 체적).
       // 헤일로 팁처럼 곡률이 큰 자리의 메레는 실제로도 작으므로 0.2mm³ 같은 크기 하한은 두지 않습니다.
       const gemOk = layout.gems.every((g) => {
@@ -310,13 +334,13 @@ console.log('\n── 종합 계측 + STL ──')
   const tris = countTriangles(parts)
   const blob = buildBinarySTL(parts, { header: 'verify' })
   check('STL 크기 = 84 + 50×삼각형', blob.size === 84 + tris * 50, `${blob.size} bytes / ${tris} triangles`)
-  check('STL 파일명 규칙', stlFileName({ sizeKR: 12, profile: 'dome', widthMm: 4, thicknessMm: 1.8 }) === 'ring_KS12_dome_w4.0_t1.8_v1.stl', stlFileName({ sizeKR: 12, profile: 'dome', widthMm: 4, thicknessMm: 1.8 }))
+  check('STL 파일명 규칙', stlFileName({ sizeKR: 12, profile: 'halfRound', widthMm: 4, thicknessMm: 1.8 }) === 'ring_KS12_halfRound_w4.0_t1.8_v1.stl', stlFileName({ sizeKR: 12, profile: 'halfRound', widthMm: 4, thicknessMm: 1.8 }))
 }
 
 console.log('\n── 새 옵션 STL (트위스트 · 새 모양 · 헤일로 · 채널) ──')
 {
   const cases: { label: string; design: Design }[] = [
-    { label: '트위스트 단면', design: { ...DEFAULT_DESIGN, band: { ...DEFAULT_DESIGN.band, profile: 'twist' } } },
+    { label: '트위스트 단면', design: { ...DEFAULT_DESIGN, band: { ...DEFAULT_DESIGN.band, twist: true } } },
     { label: '페어 + 헤일로', design: { ...DEFAULT_DESIGN, stone: { ...DEFAULT_DESIGN.stone, shape: 'pear', setting: 'halo' } } },
     { label: '마퀴즈 + 베젤', design: { ...DEFAULT_DESIGN, stone: { ...DEFAULT_DESIGN.stone, shape: 'marquise', setting: 'bezel' } } },
     { label: '에메랄드 + 채널', design: { ...DEFAULT_DESIGN, stone: { ...DEFAULT_DESIGN.stone, shape: 'emerald', setting: 'channel' } } },
@@ -479,7 +503,8 @@ console.log('\n── 세팅 지오메트리 정합성 (v7: 채널·헤일로·�
         if (!covered) ballOk = false
       }
       // 바스켓 테두리가 프롱 바깥면보다 안쪽이어야 프롱이 실루엣의 가장 바깥입니다.
-      const basket = lay.metals[lay.metals.length - 1].geometry
+      const prongCount = info.vProngs + info.anglesDeg.length + info.shoulderProngs
+      const basket = lay.metals[prongCount].geometry
       basket.computeBoundingBox()
       const bb = basket.boundingBox!
       if (bb.max.y > 0.02) rimOk = false
@@ -500,8 +525,8 @@ console.log('\n── 세팅 지오메트리 정합성 (v7: 채널·헤일로·�
     const mq = buildStones({ ...DEFAULT_DESIGN.stone, shape: 'marquise', setting: 'prong6', count: 1, sizeMm: 6 }, geoRing)
     check(
       '마퀴즈: 양쪽 팁에 V 프롱 2개 + 숄더 4발',
-      mq.info.prongs!.vProngs === 2 && mq.metals.length - 1 - 2 === 4,
-      `V ${mq.info.prongs!.vProngs}개 · 금속부 ${mq.metals.length}개(바스켓 포함)`,
+      mq.info.prongs!.vProngs === 2 && mq.info.prongs!.shoulderProngs === 4,
+      `V ${mq.info.prongs!.vProngs}개 · 숄더 ${mq.info.prongs!.shoulderProngs}발 · 금속부 ${mq.metals.length}개(바스켓 포함)`,
     )
     check('V 프롱 금속부 수밀', mq.metals.slice(0, 2).every((m) => analyzeGeometry(m.geometry).watertight))
   }
@@ -595,7 +620,8 @@ console.log('\n── v9: 플러쉬 세팅 · 난발 높이 · V 프롱 모양 �
       `최대 ${topMax.toFixed(3)}mm ≤ 테이블 ${crownH.toFixed(2)}mm`,
     )
     // 바스켓 윗면은 거들(0) 아래 — 스톤이 바스켓에 처박히지 않습니다.
-    const basket = lay.metals[lay.metals.length - 1].geometry
+    const prongCount = lay.info.prongs!.vProngs + lay.info.prongs!.anglesDeg.length + lay.info.prongs!.shoulderProngs
+    const basket = lay.metals[prongCount].geometry
     basket.computeBoundingBox()
     const bb = basket.boundingBox!
     check(
@@ -651,6 +677,180 @@ console.log('\n── v9: 플러쉬 세팅 · 난발 높이 · V 프롱 모양 �
       bb.max.y > 0 && bb.max.y < sizeMm * 0.155 * 0.4,
       `벽 윗면 ${bb.max.y.toFixed(2)}mm (크라운 ${(sizeMm * 0.155).toFixed(2)}mm)`,
     )
+  }
+}
+
+console.log('\n── v10: 밴드 질감 9종 (절차적 노멀·러프니스 맵) ──')
+{
+  const ids: SurfaceTextureId[] = ['polish', 'matte', 'hammered', 'satin', 'stone', 'diamondDust', 'diamondCut', 'florentine', 'ice']
+  check('질감 9종 등록', SURFACE_TEXTURES.length === 9, SURFACE_TEXTURES.map((t) => `${t.label}(${t.en})`).join(' · '))
+  check('질감 id 9종 일치', ids.every((id) => SURFACE_TEXTURES.some((t) => t.id === id)))
+  const smooth = buildSurfaceMaps('polish', 128)
+  check('유광: 평평한 노멀맵(요철 없음)', smooth.smooth && smooth.stats.normalVariance < 1e-9, `분산 ${smooth.stats.normalVariance.toExponential(1)}`)
+  const stats: Record<string, { v: number; r: number; h: number }> = {}
+  for (const id of ids) {
+    const m = buildSurfaceMaps(id, 128)
+    stats[id] = { v: m.stats.normalVariance, r: m.stats.roughnessMean, h: m.stats.heightRange }
+    check(
+      `${surfaceTexture(id).label}: 노멀·러프니스 맵 크기·범위 정상`,
+      m.normal.length === 128 * 128 * 3 && m.roughness.length === 128 * 128 && m.stats.roughnessMean > 0.03 && m.stats.roughnessMean < 0.8,
+      `분산 ${m.stats.normalVariance.toFixed(4)} · 거칠기 ${m.stats.roughnessMean.toFixed(2)} · 높이폭 ${m.stats.heightRange.toFixed(2)}`,
+    )
+  }
+  check('유광 < 다이아몬드 더스팅 < 스톤 순으로 거칠다', stats.polish.r < stats.diamondDust.r && stats.diamondDust.r < stats.stone.r, `유광 ${stats.polish.r.toFixed(2)} < 더스팅 ${stats.diamondDust.r.toFixed(2)} < 스톤 ${stats.stone.r.toFixed(2)}`)
+  check('해머드·스톤·아이스는 요철이 실재한다', stats.hammered.v > 0.01 && stats.stone.v > 0.01 && stats.ice.v > 0.01, `해머드 ${stats.hammered.v.toFixed(3)} · 스톤 ${stats.stone.v.toFixed(3)} · 아이스 ${stats.ice.v.toFixed(3)}`)
+  // 이음매 — 텍스처가 u=0 과 u=1 에서 이어져야 반복이 티나지 않습니다.
+  const seam = (id: SurfaceTextureId): boolean => {
+    const m = buildSurfaceMaps(id, 64)
+    let seamDiff = 0
+    let innerDiff = 0
+    for (let y = 0; y < 64; y++) {
+      for (let c = 0; c < 3; c++) {
+        seamDiff += Math.abs(m.normal[(y * 64 + 0) * 3 + c] - m.normal[(y * 64 + 63) * 3 + c])
+        innerDiff += Math.abs(m.normal[(y * 64 + 1) * 3 + c] - m.normal[(y * 64 + 0) * 3 + c])
+      }
+    }
+    // 이음매 차이가 이웃 텍셀 차이의 3배를 넘으면 단절로 봅니다.
+    return seamDiff <= Math.max(6, innerDiff * 3)
+  }
+  check('노멀맵이 좌우로 이어져 반복된다(이음매 없음)', ids.every(seam))
+  // 결정적 — 같은 입력이면 같은 배열
+  const a1 = buildSurfaceMaps('diamondCut', 64)
+  clearSurfaceCache()
+  const a2 = buildSurfaceMaps('diamondCut', 64)
+  check('같은 질감은 항상 같은 맵을 만든다(오프라인 재현성)', a1.normal.every((v, i) => v === a2.normal[i]))
+  const n = sampleNormal(buildSurfaceMaps('hammered', 64), 0.3, 0.7)
+  check('노멀맵 샘플이 단위 벡터', Math.abs(Math.hypot(n[0], n[1], n[2]) - 1) < 1e-6 && n[2] > 0.2, `${n.map((v) => v.toFixed(2)).join(', ')}`)
+  const rep = textureRepeat(3.2, 52.4)
+  check('질감 반복이 둘레에 정수 배로 맞는다', Math.abs(rep.x * 52.4 - Math.round(rep.x * 52.4)) < 1e-9, `둘레 방향 ${(rep.x * 52.4).toFixed(0)}회 · 폭 방향 ${(1 / rep.y).toFixed(1)}mm`)
+}
+
+console.log('\n── v10: 파베 · 공유 프롱 · 바 채널 · 베젤 · 프롱 헤드 ──')
+{
+  const bandParams = band({ widthMm: 4.6, thicknessMm: 2.0 })
+  const ring = buildRing(bandParams)
+  const surface = {
+    outerRadiusMm: ring.outerRadiusMm,
+    profileRadial: ring.profileMaxRadial,
+    widthMm: bandParams.widthMm,
+    thicknessMm: bandParams.thicknessMm,
+    outerRadiusAt: (a: number) => ring.innerRadiusMm + outsideRadiusAt(bandParams.outside, a, bandParams.widthMm / 2, bandParams.thicknessMm),
+  }
+  // 파베 — 3줄 지그재그, 자리(pocket), 테두리 레일, 공유 비드
+  const pave = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'pave', sizeMm: 1.2, count: 4 }, surface)
+  const pi = pave.info.pave!
+  check('파베: 2~3줄(폭 4.6mm → 3줄)', pi.rows === 3 && pi.perRow >= 6, `${pi.rows}줄 × ${pi.perRow}개 = ${pi.total}개`)
+  check('파베: 스톤마다 밴드에 자리를 판다', pave.pockets.length === pave.gems.length && pave.metals.length >= 3, `자리 ${pave.pockets.length}개 · 금속부 ${pave.metals.length}개`)
+  check('파베: 양옆 테두리 레일 2줄', pi.railCount === 2 && pi.railWidthMm > 0.15, `레일 두께 ${pi.railWidthMm.toFixed(2)}mm`)
+  check('파베: 스톤 사이 공유 비드', pi.beads >= pi.total * 0.6, `비드 ${pi.beads}개 (스톤 ${pi.total}개)`)
+  check('파베: 테이블이 밴드 표면 0.03mm 위', Math.abs(pi.tableProudMm - 0.03) < 1e-9)
+  check('파베: 줄이 밴드 폭 안에 들어간다', Math.abs(pi.lastRowZ) + pi.meleeMm * 0.5 < bandParams.widthMm / 2 && Math.abs(pi.firstRowZ) + pi.meleeMm * 0.5 < bandParams.widthMm / 2, `줄 위치 ±${Math.abs(pi.lastRowZ).toFixed(2)}mm (밴드 반폭 ${(bandParams.widthMm / 2).toFixed(2)}mm)`)
+  const carved = analyzeGeometry(buildRing(bandParams, pave.pockets).geometry)
+  check('파베: 자리를 판 밴드도 수밀(주물 가능)', carved.watertight, `열린 엣지 ${carved.openEdges} · 삼각형 ${carved.triangles}`)
+  check('파베: 금속부(레일·비드) 수밀', pave.metals.every((m) => analyzeGeometry(m.geometry).watertight))
+  // 비드가 밴드 표면 위에 앉아 있는지(반경) — 비드는 하나로 합쳐져 있어 정점 평균 반경으로 봅니다.
+  const beadGeoM = pave.metals[pave.metals.length - 1].geometry
+  const beadPosAttr = beadGeoM.getAttribute('position') as THREE.BufferAttribute
+  let beadRSum = 0
+  for (let i = 0; i < beadPosAttr.count; i++) beadRSum += Math.hypot(beadPosAttr.getX(i), beadPosAttr.getY(i))
+  const beadAvgR = beadRSum / Math.max(1, beadPosAttr.count)
+  check('파베: 비드가 밴드 바깥면 위에 있다', beadAvgR >= ring.outerRadiusMm - 0.4, `비드 평균 반경 ${beadAvgR.toFixed(2)}mm (밴드 최대 ${ring.outerRadiusMm.toFixed(2)}mm)`)
+  check('파베: 비드를 메쉬 하나로 합쳤다(드로우콜 절감)', pave.metals.length <= 4, `금속부 ${pave.metals.length}개 (레일 2 + 비드 1 + 여유)`);
+  check('파베: 스톤이 손가락 면을 뚫지 않는다', (() => {
+    const pos = buildRing(bandParams, pave.pockets).geometry.getAttribute('position') as THREE.BufferAttribute
+    let minR = Infinity
+    for (let i = 0; i < pos.count; i++) minR = Math.min(minR, Math.hypot(pos.getX(i), pos.getY(i)))
+    return minR >= ring.innerRadiusMm - 1e-6
+  })())
+
+  // 공유 프롱 — 스톤 사이 한 쌍의 프롱 + 가로 막대
+  const sp = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'sharedProng', sizeMm: 3.2, count: 5 }, surface)
+  const si = sp.info.sharedProng!
+  check('공유 프롱: 스톤 5개 한 줄', sp.gems.length === 5 && si.stoneCount === 5)
+  check('공유 프롱: 이웃 사이 4쌍 + 끝 프롱', si.sharedPairs === 4 && si.endProngs === 4, `프롱 쌍 ${si.sharedPairs} · 끝 프롱 ${si.endProngs}개`)
+  check('공유 프롱: 금속부 수밀(덤벨 모양)', sp.metals.length === 1 && analyzeGeometry(sp.metals[0].geometry).watertight)
+  {
+    const g = sp.metals[0].geometry
+    g.computeBoundingBox()
+    const bb = g.boundingBox!
+    check('공유 프롱: 프롱이 거들 위로 올라와 스톤을 문다', bb.max.y > 0.1 && bb.max.y < 3.2 * 0.155, `꼭대기 ${bb.max.y.toFixed(2)}mm (크라운 ${(3.2 * 0.155).toFixed(2)}mm)`)
+    check('공유 프롱: 가로 막대가 밴드 폭 안에 있다', bb.max.z - bb.min.z <= bandParams.widthMm, `막대 길이 ${(bb.max.z - bb.min.z).toFixed(2)}mm ≤ 폭 ${bandParams.widthMm.toFixed(1)}mm`)
+  }
+
+  // 바 채널 — 채널 레일 + 스톤 사이 가로 막대
+  const ch = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'channel', sizeMm: 5 }, surface)
+  const bc = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'barChannel', sizeMm: 5 }, surface)
+  check('바 채널: 스톤 사이 가로 막대가 생긴다', bc.info.channel!.bars > 0 && ch.info.channel!.bars === 0, `바 ${bc.info.channel!.bars}개`)
+  check('바 채널: 금속부 수밀', bc.metals.every((m) => analyzeGeometry(m.geometry).watertight), `금속부 ${bc.metals.length}개`)
+  check('바 채널: 막대가 레일 윗면보다 높다', (() => {
+    const c = bc.info.channel!
+    const bar = bc.metals.find((m) => m.geometry.type === 'BoxGeometry')
+    if (!bar) return false
+    bar.geometry.computeBoundingBox()
+    return bar.geometry.boundingBox!.max.y > c.railTopY + c.meleeMm * 0.1
+  })(), `레일 윗면 ${bc.info.channel!.railTopY.toFixed(2)}mm`)
+  check('바 채널: 레일이 스톤 거들을 문다', bc.info.channel!.railInnerZ < bc.info.channel!.meleeMm * 0.5)
+
+  // 베젤 — 말린 테두리가 크라운을 물고, 벽은 밑동이 좁은 테이퍼
+  for (const size of [4, 6]) {
+    const bz = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'bezel', sizeMm: size }, surface)
+    const wallGeo = bz.metals[0].geometry
+    wallGeo.computeBoundingBox()
+    const bb = wallGeo.boundingBox!
+    const pos = wallGeo.getAttribute('position') as THREE.BufferAttribute
+    let maxR = 0
+    let baseMaxR = 0
+    let rimMaxR = 0
+    for (let i = 0; i < pos.count; i++) {
+      const r = Math.hypot(pos.getX(i), pos.getZ(i))
+      maxR = Math.max(maxR, r)
+      if (pos.getY(i) < bb.min.y + 0.02) baseMaxR = Math.max(baseMaxR, r)
+      if (pos.getY(i) > bb.max.y - 0.03) rimMaxR = Math.max(rimMaxR, r)
+    }
+    check(`베젤 ${size}mm: 테이퍼 콜렛(밑동이 좁다)`, baseMaxR < maxR - 0.05, `밑동 ${baseMaxR.toFixed(2)}mm < 거들부 최대 ${maxR.toFixed(2)}mm`)
+    check(`베젤 ${size}mm: 말린 테두리가 크라운을 물고 들어간다`, rimMaxR < maxR - 0.05, `테두리 ${rimMaxR.toFixed(2)}mm < 거들부 ${maxR.toFixed(2)}mm`)
+    check(`베젤 ${size}mm: 말린 테두리가 거들 위로 살짝만 올라온다`, bb.max.y > 0 && bb.max.y < size * 0.155 * 0.4, `테두리 ${bb.max.y.toFixed(2)}mm (크라운 ${(size * 0.155).toFixed(2)}mm)`)
+    check(`베젤 ${size}mm: 금속부 수밀`, bz.metals.every((m) => analyzeGeometry(m.geometry).watertight))
+  }
+
+  // 프롱 헤드 — 갤러리 레일 · 캐서드럴 브리지 · 가느다란 발톱
+  const head = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'prong6', sizeMm: 7, prongMm: 1.1, count: 1 }, surface)
+  const hp = head.info.prongs!
+  const prongs = head.metals.slice(0, hp.vProngs + hp.anglesDeg.length + hp.shoulderProngs)
+  const basket = head.metals[prongs.length].geometry
+  const gallery = head.metals[prongs.length + 1].geometry
+  const cathedral = head.metals[prongs.length + 2].geometry
+  check('프롱 헤드: 바스켓 + 갤러리 레일 + 캐서드럴 3부품', !!basket && !!gallery && !!cathedral, `금속부 ${head.metals.length}개`)
+  basket.computeBoundingBox()
+  gallery.computeBoundingBox()
+  cathedral.computeBoundingBox()
+  const lift = new THREE.Vector3().setFromMatrixPosition(head.gems[0].matrix).length() - ring.outerRadiusMm
+  check('프롱 헤드: 갤러리 레일이 밴드 위 보이는 곳에 있다', gallery.boundingBox!.max.y > -1.4 && gallery.boundingBox!.min.y > -lift + 0.05, `y ${gallery.boundingBox!.min.y.toFixed(2)}~${gallery.boundingBox!.max.y.toFixed(2)}mm (밴드 표면 ${(-lift).toFixed(2)}mm)`)
+  check('프롱 헤드: 캐서드럴이 밴드 속에서 시작해 바스켓으로 이어진다', cathedral.boundingBox!.min.y < -lift && cathedral.boundingBox!.max.y > -lift + 0.2, `y ${cathedral.boundingBox!.min.y.toFixed(2)}~${cathedral.boundingBox!.max.y.toFixed(2)}mm`)
+  check('프롱 헤드: 캐서드럴이 밴드 폭 안에 있다', cathedral.boundingBox!.max.z - cathedral.boundingBox!.min.z < bandParams.widthMm, `${(cathedral.boundingBox!.max.z - cathedral.boundingBox!.min.z).toFixed(2)}mm ≤ ${bandParams.widthMm.toFixed(1)}mm`)
+  {
+    // 발톱 테이퍼 — 끝으로 갈수록 가늘어야 합니다(원통이 아니라 클로).
+    const g = prongs[0].geometry
+    const pos = g.getAttribute('position') as THREE.BufferAttribute
+    g.computeBoundingBox()
+    const top = g.boundingBox!.max.y
+    let wTop = 0
+    let wMid = 0
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i)
+      if (y > top - 0.18) wTop = Math.max(wTop, Math.abs(pos.getZ(i)))
+      if (y > 0.25 && y < 0.45) wMid = Math.max(wMid, Math.abs(pos.getZ(i)))
+    }
+    check('프롱 헤드: 발톱이 끝으로 가늘어진다(클로 모양)', wTop > 0 && wTop < wMid * 0.95, `끝 폭 ${(wTop * 2).toFixed(2)}mm < 중간 ${(wMid * 2).toFixed(2)}mm`)
+  }
+  check('프롱 헤드: 모든 금속부 수밀', head.metals.every((m) => analyzeGeometry(m.geometry).watertight))
+
+  // 새 세팅의 STL 수밀성(보석 제외 금속만)
+  for (const setting of ['pave', 'sharedProng', 'barChannel', 'bezel'] as SettingType[]) {
+    const lay = buildStones({ ...DEFAULT_DESIGN.stone, setting, sizeMm: setting === 'pave' ? 1.2 : 5 }, surface)
+    const bandGeo = lay.pockets.length ? buildRing(bandParams, lay.pockets).geometry : ring.geometry
+    const m = measure({ bandGeometry: bandGeo, metalParts: lay.metals, gemCount: lay.gems.length })
+    check(`${setting}: STL 메쉬 전체 수밀`, m.allWatertight, `삼각형 ${m.totalTriangles} · 금속 ${m.metalVolumeCm3.toFixed(3)}cm³`)
   }
 }
 

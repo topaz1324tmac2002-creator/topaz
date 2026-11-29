@@ -228,34 +228,20 @@ function buildShell(rings: Ring[], opts: { capTop: boolean; culetY?: number | nu
 }
 
 /**
- * 닫힌 금속 띠 — 바닥 링 두 개 + 윗면 링 두 개로 둘러싼 고리.
- * 네 링의 윤곽을 따로 줄 수 있어 윗면을 안쪽으로 좁혀 모따기(챔퍼)를 만들 수 있습니다.
+ * 닫힌 금속 띠 — 고리(ring) 목록을 따라 닫힌 튜브를 만듭니다.
+ *  · 고리를 4개 주면 예전 buildBand 와 같은 "바닥 두 고리 + 윗면 두 고리" 홈이 되고,
+ *  · 7~8개 주면 베젤의 말린 테두리(rolled rim)처럼 단면이 도는 형태도 만들 수 있습니다.
  */
-function buildBand(
-  innerBottom: Outline,
-  outerBottom: Outline,
-  outerTop: Outline,
-  innerTop: Outline,
-  yBottom: number,
-  yTop: number,
-): THREE.BufferGeometry {
-  // 안쪽 벽 → 바닥 → 바깥 벽 → 윗면 → 다시 안쪽 벽으로 닫는 고리(토러스) 형상
-  const rings: Ring[] = [
-    { pts: innerBottom, y: yBottom },
-    { pts: outerBottom, y: yBottom },
-    { pts: outerTop, y: yTop },
-    { pts: innerTop, y: yTop },
-  ]
-  const n = innerBottom.length
+function buildRibbon(rings: Ring[]): THREE.BufferGeometry {
+  const n = rings[0].pts.length
+  const R = rings.length
   const positions: number[] = []
   const indices: number[] = []
-  for (let r = 0; r < 4; r++) {
-    for (let i = 0; i < n; i++) {
-      positions.push(rings[r].pts[i][0], rings[r].y, rings[r].pts[i][1])
-    }
+  for (let r = 0; r < R; r++) {
+    for (let i = 0; i < n; i++) positions.push(rings[r].pts[i][0], rings[r].y, rings[r].pts[i][1])
   }
-  for (let r = 0; r < 4; r++) {
-    const r2 = (r + 1) % 4
+  for (let r = 0; r < R; r++) {
+    const r2 = (r + 1) % R
     for (let i = 0; i < n; i++) {
       const i2 = (i + 1) % n
       const a = r * n + i
@@ -272,6 +258,23 @@ function buildBand(
   geo.computeVertexNormals()
   geo.computeBoundingSphere()
   return geo
+}
+
+function buildBand(
+  innerBottom: Outline,
+  outerBottom: Outline,
+  outerTop: Outline,
+  innerTop: Outline,
+  yBottom: number,
+  yTop: number,
+): THREE.BufferGeometry {
+  // 안쪽 벽 → 바닥 → 바깥 벽 → 윗면 → 다시 안쪽 벽으로 닫는 고리(토러스) 형상
+  return buildRibbon([
+    { pts: innerBottom, y: yBottom },
+    { pts: outerBottom, y: yBottom },
+    { pts: outerTop, y: yTop },
+    { pts: innerTop, y: yTop },
+  ])
 }
 
 
@@ -514,7 +517,7 @@ function crownHeight(cut: StoneCut, sizeMm: number): number {
  * 스테이션은 (x=바깥, y=높이) 평면 위 중심선이고, 단면은 그 접선에 수직인 원입니다.
  * 끝은 반구(돔)로 닫아 둥근 클로 발톱이 됩니다.
  */
-function tubeAlong(stations: { x: number; y: number; r: number }[], segs: number): THREE.BufferGeometry {
+function tubeAlong(stations: { x: number; y: number; r: number }[], segs: number, flatten = 1): THREE.BufferGeometry {
   const n = stations.length
   const pos: number[] = []
   const idx: number[] = []
@@ -530,7 +533,7 @@ function tubeAlong(stations: { x: number; y: number; r: number }[], segs: number
   const pushRing = (cx: number, cy: number, r: number, nx: number, ny: number): void => {
     for (let k = 0; k < segs; k++) {
       const th = (k / segs) * Math.PI * 2
-      const c = Math.cos(th) * r
+      const c = Math.cos(th) * r * flatten
       const s = Math.sin(th) * r
       pos.push(cx + nx * c, cy + ny * c, s)
     }
@@ -735,21 +738,22 @@ function prongGeometry(
   /** 높이 y 에서 크라운 표면이 거들 윤곽선에서 안쪽으로 물러난 거리(mm) */
   const retreat = (y: number): number => (1 - crownFactor(cut, y, d)) * Math.max(0.2, proj)
   // 발톱 꼭대기(볼 끝)가 테이블 높이를 넘지 않도록 — 굵은 프롱은 그만큼 짧게 섭니다.
-  const yTip = Math.max(cH * 0.35, Math.min(cH * 0.62, cH - pw * 0.45))
+  const yTip = Math.max(cH * 0.4, Math.min(cH * 0.74, cH - pw * 0.34))
   // 프롱 중심선 — 크라운 표면에서 "ride" 만큼 바깥을 지나며 경사를 그대로 따라갑니다.
-  // (프롱 안쪽 면이 크라운 표면과 나란해지고, 발톱 끝만 살짝 물어잡습니다.)
-  const ride = pw * 0.2
-  const cx = (y: number): number => -retreat(y) + ride
+  // 끝으로 갈수록 살짝 안쪽으로 기울어(ride 감소) 발톱이 거들 모서리를 물어잡습니다.
+  const rideAt = (y: number): number => pw * (0.18 - 0.42 * clamp(y / Math.max(0.2, yTip), 0, 1))
+  const cx = (y: number): number => -retreat(y) + rideAt(y)
   const stations = [
     // 밑동은 바스켓 벽 속으로 매끈하게 기울어 들어갑니다(밖으로 삐져나오지 않음).
-    { x: -d * 0.12, y: yBase, r: pw * 0.3 },
-    { x: -d * 0.06, y: yBase + d * 0.06, r: pw * 0.34 },
-    { x: -d * 0.02, y: -d * 0.035, r: pw * 0.41 },
-    { x: cx(0), y: 0, r: pw * 0.45 },
-    { x: cx(cH * 0.32), y: cH * 0.32, r: pw * 0.41 },
-    { x: cx(yTip), y: yTip, r: pw * 0.42 },
+    { x: -d * 0.12, y: yBase, r: pw * 0.5 },
+    { x: -d * 0.06, y: yBase + d * 0.06, r: pw * 0.5 },
+    { x: -d * 0.015, y: -d * 0.035, r: pw * 0.47 },
+    { x: cx(0), y: 0, r: pw * 0.44 },
+    { x: cx(cH * 0.3), y: cH * 0.3, r: pw * 0.38 },
+    { x: cx(cH * 0.52), y: cH * 0.52, r: pw * 0.31 },
+    { x: cx(yTip), y: yTip, r: pw * 0.25 },
   ]
-  return tubeAlong(stations, 20)
+  return tubeAlong(stations, 20, 0.78)
 }
 
 export interface ProngInfo {
@@ -757,6 +761,8 @@ export interface ProngInfo {
   anglesDeg: number[]
   /** 팁 V 프롱 수 */
   vProngs: number
+  /** 윤곽 호길이 위치(t)에 놓인 숄더 프롱 수 — 페어·마퀴즈 단석이 씁니다 */
+  shoulderProngs: number
   /** 발톱 끝이 거들 윤곽보다 들어간 깊이(mm) */
   tipInsetMm: number
   /** 발 기둥이 거들 바로 밖으로 나간 거리(mm) */
@@ -825,6 +831,7 @@ function buildProngParts(
     info: {
       anglesDeg,
       vProngs: tips.length,
+      shoulderProngs: shoulderT.length,
       tipInsetMm: tipInset,
       baseOffsetMm: pw * 0.45,
       baseY: opts.yBase,
@@ -853,25 +860,65 @@ function buildSeat(
 }
 
 /**
- * 프롱 바스켓 — 거들 바로 아래에서 스톤 윤곽을 따라가는 얇은 테두리(베어링 립)와,
- * 파빌리온을 따라 아래로 오므라드는 짧은 컵. 프롱은 이 테두리에서 자라 올라옵니다.
- *
- *  · 윗면(스톤 거들이 얹히는 자리)은 거들 아래 0.04d — 스톤이 바스켓에 처박히지 않고
- *    거들과 크라운이 금속 위로 드러납니다(예전 버전은 0.46d 짜리 통이라 밴드처럼 막혔습니다).
- *  · 전체 높이는 0.30d, 바닥은 0.30 배로 오므라져 실제 바스켓처럼 보입니다.
+ * 프롱 바스켓 — 테이퍼 콜렛 + 갤러리 레일.
+ *  · 윗면(베어링 립)은 거들 아래 0.03d 에서 거들 가장자리(0.985)를 받치고,
+ *  · 아래로는 파빌리온 원뿔(깊이 0.435d)을 따라 오므라드는 V 바스켓,
+ *  · 중간 높이에 얇은 갤러리 레일을 한 바퀴 돌려 빛이 통하는 창을 만듭니다(실물 프롱 헤드).
  */
 function buildBasket(outline: Outline, sizeMm: number, yPlate: number): THREE.BufferGeometry {
   const d = sizeMm
   const rings: Ring[] = [
-    { pts: scaleOutline(outline, 0.30), y: yPlate - d * 0.26 },
-    { pts: scaleOutline(outline, 0.55), y: yPlate - d * 0.20 },
-    { pts: scaleOutline(outline, 0.78), y: yPlate - d * 0.14 },
-    { pts: scaleOutline(outline, 0.92), y: yPlate - d * 0.085 },
+    { pts: scaleOutline(outline, 0.26), y: yPlate - d * 0.28 },
+    { pts: scaleOutline(outline, 0.46), y: yPlate - d * 0.235 },
+    { pts: scaleOutline(outline, 0.66), y: yPlate - d * 0.18 },
+    { pts: scaleOutline(outline, 0.82), y: yPlate - d * 0.125 },
+    { pts: scaleOutline(outline, 0.93), y: yPlate - d * 0.07 },
     // 베어링 립 — 거들 바로 아래에서 살짝만 넓어져 스톤을 받칩니다(거들 밖으로 나오지 않음).
-    { pts: scaleOutline(outline, 0.985), y: yPlate - d * 0.03 },
-    { pts: scaleOutline(outline, 0.96), y: yPlate },
+    { pts: scaleOutline(outline, 0.96), y: yPlate - d * 0.026 },
+    { pts: scaleOutline(outline, 0.995), y: yPlate },
   ]
   return buildShell(rings, { capTop: true, culetY: yPlate - d * 0.3 })
+}
+
+/** 갤러리 레일 — 바스켓 중간을 한 바퀴 도는 얇은 금속 띠(프롱 아래 창을 나누는 선) */
+function buildGalleryRail(outline: Outline, sizeMm: number, yPlate: number, lift: number): THREE.BufferGeometry {
+  const d = sizeMm
+  const y1 = yPlate - d * 0.05
+  const y0 = Math.max(y1 - d * 0.075, -lift + 0.12)
+  return buildRibbon([
+    { pts: scaleOutline(outline, 0.84), y: y0 },
+    { pts: scaleOutline(outline, 0.97), y: y0 + d * 0.01 },
+    { pts: scaleOutline(outline, 0.97), y: y1 - d * 0.01 },
+    { pts: scaleOutline(outline, 0.84), y: y1 },
+  ])
+}
+
+/**
+ * 캐서드럴 브리지 — 밴드 표면에서 바스켓 밑동으로 이어지는 오르내림(어깨).
+ * 프롱 헤드가 밴드 위에 뜨지 않고 금속이 끊김 없이 이어지게 합니다(도감 IMG_2457).
+ */
+function buildCathedral(
+  outline: Outline,
+  sizeMm: number,
+  yPlate: number,
+  lift: number,
+  bandWidthMm: number,
+): THREE.BufferGeometry {
+  const d = sizeMm
+  const yBand = -lift - 0.05
+  const yTop = Math.max(yBand + 0.18, yPlate - d * 0.02)
+  const h = yTop - yBand
+  const zHalf = Math.max(0.35, bandWidthMm / 2 - 0.1)
+  const zK = Math.min(1, zHalf / Math.max(0.5, d / 2))
+  return buildShell(
+    [
+      { pts: scaleOutline(outline, 1.04, zK * 1.0), y: yBand },
+      { pts: scaleOutline(outline, 0.94, zK * 0.78), y: yBand + h * 0.36 },
+      { pts: scaleOutline(outline, 0.7, zK * 0.55), y: yBand + h * 0.72 },
+      { pts: scaleOutline(outline, 0.44, zK * 0.38), y: yTop },
+    ],
+    { capTop: true, culetY: yBand },
+  )
 }
 
 /** 헤일로 메레 지름 (mm) — 센터 스톤 폭의 20% 안팎, 일반적인 헤일로 메레 비례 */
@@ -1009,18 +1056,27 @@ export interface ChannelInfo {
   railBottomY: number
   /** 첫 메레까지의 거리(mm) */
   firstGapMm: number
+  /** 스톤 사이 가로 막대(바) 수 — 바 채널이면 스톤 사이마다 하나 */
+  bars: number
+  barMm: number
 }
 
 /**
  * 채널 — 숄더 양쪽으로 두 개의 금속 레일 사이 홈에 메레 스톤 줄을 물립니다.
- *  · 메레 거들면을 레일 윗면과 같은 높이에 두어 스톤이 홈 **안쪽**에 앉고 크라운만 위로 나옵니다.
+ *  · 레일 단면은 밑동이 넓고 윗면이 좁은 테이퍼 + 안쪽으로 살짝 말린 립(lip) —
+ *    돌아간 거들 가장자리를 금속이 덮어 스톤이 빠지지 않습니다.
  *  · 레일 안쪽 면은 거들 가장자리보다 0.08d 안쪽으로 물려(립) 스톤이 빠지지 않게 잡습니다.
  *  · 레일은 밴드 표면까지 내려가 밴드와 이어집니다.
+ *  · 바 채널(barChannel)은 스톤 사이마다 가로 막대를 세워 스톤을 하나씩 고정합니다.
  */
-function buildChannel(params: StoneParams, lift: number): { gems: Placed[]; metals: Placed[]; info: ChannelInfo } {
+function buildChannel(
+  params: StoneParams,
+  lift: number,
+  withBars: boolean,
+): { gems: Placed[]; metals: Placed[]; info: ChannelInfo } {
   const size = params.sizeMm
   const melee = clamp(size * 0.2, 0.5, 1.2)
-  const pitch = melee * 1.08
+  const pitch = melee * (withBars ? 1.22 : 1.08)
   const perSide = 3
   const aspect = stoneShape(params.shape).aspect
   const half = size * aspect * 0.5
@@ -1034,22 +1090,46 @@ function buildChannel(params: StoneParams, lift: number): { gems: Placed[]; meta
   const railTopY = melee * 0.03
   const railBottomY = -(lift + 0.3)
   const lens = pitch * 1.06
+  const lip = Math.min(0.07, melee * 0.06)
 
-  const height = railTopY - railBottomY
-  const unitParts: THREE.BufferGeometry[] = []
-  for (const sz of [-1, 1]) {
-    const box = new THREE.BoxGeometry(lens, height, railW)
-    box.translate(0, (railTopY + railBottomY) / 2, sz * (railInnerZ + railW / 2))
-    unitParts.push(box)
+  // 테이퍼 레일 단면 — (z, y) 목록. 밑동은 넓고 윗면은 좁으며 톱니가 스톤 쪽으로 말립니다.
+  const railProfile = (s: number): Vec2[] => {
+    const zIn = s * railInnerZ
+    const zOut = s * (railInnerZ + railW)
+    return [
+      [zIn, railBottomY],
+      [zOut, railBottomY],
+      [zOut + s * railW * 0.12, railBottomY + (railTopY - railBottomY) * 0.55],
+      [zOut - s * railW * 0.04, railTopY],
+      [s * (railInnerZ - lip), railTopY + 0.02],
+      [zIn, railTopY * 0.55],
+    ]
   }
+  const unitParts: THREE.BufferGeometry[] = [
+    extrudeZ(railProfile(-1), -lens / 2, lens / 2),
+    extrudeZ(railProfile(1), -lens / 2, lens / 2),
+  ]
   const unitGeo = mergeGeometries(unitParts, false)
   for (const g of unitParts) g.dispose()
 
+  let bars = 0
+  const barMm = melee * 0.22
   for (const dir of [-1, 1]) {
     for (let k = 0; k < perSide; k++) {
       const x = dir * (first + pitch * k)
       gems.push({ geometry: meleeGeo, x, y: 0, z: 0 })
       if (unitGeo) metals.push({ geometry: unitGeo, x, y: 0, z: 0 })
+    }
+    if (withBars && unitGeo) {
+      // 스톤 사이 가로 막대 — 레일 높이까지 올라와 스톤 하나씩을 잡습니다.
+      for (let k = 0; k < perSide - 1; k++) {
+        const x = dir * (first + pitch * (k + 0.5))
+        const height = railTopY + melee * 0.18 - railBottomY
+        const bar = new THREE.BoxGeometry(barMm, height, railInnerZ * 2 + railW * 1.3)
+        bar.translate(0, railBottomY + height / 2, 0)
+        metals.push({ geometry: bar, x, y: 0, z: 0 })
+        bars++
+      }
     }
   }
   return {
@@ -1064,36 +1144,437 @@ function buildChannel(params: StoneParams, lift: number): { gems: Placed[]; meta
       railTopY,
       railBottomY,
       firstGapMm: first,
+      bars,
+      barMm,
+    },
+  }
+}
+
+export interface PaveInfo {
+  meleeMm: number
+  rows: number
+  perRow: number
+  total: number
+  railWidthMm: number
+  railCount: number
+  beadRadiusMm: number
+  beads: number
+  tableProudMm: number
+  firstRowZ: number
+  lastRowZ: number
+  fitsWidth: boolean
+  arcDeg: number
+}
+
+/**
+ * 파베 — 밴드 상단에 2~3줄 메레 스톤을 지그재그로 **파묻고**(플러쉬처럼 자리를 파냄),
+ * 양옆 테두리 레일과 스톤 사이 공유 비드로 잡는 세팅(도감 IMG_2454).
+ *
+ *  · 스톤은 밴드 속에 앉아 테이블만 0.03mm 위로 나오므로 걸리적거리지 않습니다.
+ *  · 줄은 폭 방향으로 놓고, 홀수 줄은 반 피치씩 엇갈려 벌집(honeycomb) 배치가 됩니다.
+ *  · 테두리 레일은 밴드 바깥면 곡선을 따라가는 원형 돌기 두 줄입니다.
+ */
+function buildPave(
+  params: StoneParams,
+  s: SurfaceInfo,
+): { gems: MeshPart[]; metals: MeshPart[]; pockets: BandPocket[]; info: PaveInfo; warnings: string[] } {
+  const warnings: string[] = []
+  const melee = clamp(params.sizeMm, 0.8, 1.6)
+  const hw = s.widthMm / 2
+  const t = s.thicknessMm
+  const Rb = s.outerRadiusMm
+  const surfaceAt = (z: number): number => (s.outerRadiusAt ? s.outerRadiusAt(z) : Rb)
+  const crownH = melee * 0.155
+  const pavH = melee * 0.435
+  const tableProud = 0.03
+  const seat = crownH - tableProud
+  const bore = Math.min(t - 0.28, seat + pavH * 0.92)
+  if (seat + pavH * 0.6 > t - 0.2) {
+    warnings.push(
+      `파베: 메레 ${melee.toFixed(2)}mm 의 파빌리온이 밴드 두께 ${t.toFixed(1)}mm 를 넘칩니다 — 스톤을 작게(1.5mm 이하)하거나 밴드를 두껍게 해 주세요.`,
+    )
+  }
+
+  const railR = clamp(melee * 0.15, 0.1, 0.22)
+  const railZ = hw - railR * 1.55
+  const fieldHalf = Math.max(0, railZ - railR * 1.7 - melee * 0.52)
+
+  let rows = s.widthMm >= 3.6 ? 3 : 2
+  if (!(fieldHalf > 0)) {
+    rows = 1
+    warnings.push(`파베: 밴드 폭 ${s.widthMm.toFixed(1)}mm 가 메레 ${melee.toFixed(2)}mm 두 줄을 담기엔 좁습니다.`)
+  } else if (rows === 3 && fieldHalf * 2 < melee * 1.7) {
+    rows = 2
+  }
+  const rowZ: number[] = []
+  if (rows === 1) rowZ.push(0)
+  else if (rows === 2) rowZ.push(-fieldHalf * 0.62, fieldHalf * 0.62)
+  else rowZ.push(-fieldHalf, 0, fieldHalf)
+
+  const perRow = clamp(Math.round(params.count) + 5, 6, 12)
+  const pitch = melee * 1.14
+  const stepRad = pitch / Math.max(2, Rb)
+  const arc = (perRow - 1) * stepRad
+  if (arc > Math.PI * 0.9) {
+    warnings.push(`파베: ${perRow}개씩 ${rows}줄은 밴드 원주를 넘어섭니다 — 스톤을 줄여 주세요.`)
+  }
+
+  const meleeGeo = buildMeleeGeometry(melee)
+  const gems: MeshPart[] = []
+  const metals: MeshPart[] = []
+  const pockets: BandPocket[] = []
+  const centres: { theta: number; z: number }[] = []
+
+  for (let r = 0; r < rows; r++) {
+    const z = rowZ[r]
+    const stagger = r % 2 === 1 ? stepRad * 0.5 : 0
+    const radius = surfaceAt(z) - seat
+    for (let k = 0; k < perRow; k++) {
+      const theta = (k - (perRow - 1) / 2 + (stagger ? 0.5 : 0)) * stepRad
+      gems.push({ geometry: meleeGeo, matrix: ringMatrix(theta, radius, 0, 0, z) })
+      centres.push({ theta, z })
+      // 자리(pocket) — 거들 가장자리보다 0.02mm 안쪽까지 파서 금속이 스톤을 물게 합니다.
+      pockets.push({
+        theta,
+        z,
+        radiusAt: () => melee / 2 - 0.02,
+        depthAt: (frac: number) => {
+          const f = clamp(frac, 0, 1)
+          const tOut = clamp(((1 - f) * melee) / 0.35, 0, 1)
+          const outer = seat * tOut * tOut * (3 - 2 * tOut)
+          const tBore = clamp((1 - f) / 0.5, 0, 1)
+          const b = bore * tBore * tBore * (3 - 2 * tBore)
+          return Math.max(outer, b)
+        },
+        wallMm: melee * 0.3,
+        axialLimit: Math.max(0.4, hw - 0.08),
+      })
+    }
+  }
+
+  // 테두리 레일 — 스톤 필드 양옆으로 밴드 곡선을 따라가는 원형 돌기
+  const thetaMin = -arc / 2 - stepRad * 1.1
+  const thetaMax = arc / 2 + stepRad * 1.1
+  const steps = Math.max(12, Math.round((thetaMax - thetaMin) * Rb * 2.5))
+  const railGeos = [-1, 1].map((sz) => buildArcRidge(surfaceAt, sz * railZ, thetaMin, thetaMax, railR, steps))
+  for (const g of railGeos) metals.push({ geometry: g, matrix: new THREE.Matrix4() })
+
+  // 공유 비드 — 이웃한 스톤(같은 줄·윗줄) 사이 중점에 하나, 두 거들을 함께 물립니다.
+  // (개수가 수십 개라 메쉬 하나로 합쳐 그립니다 — 드로우콜을 아끼기 위해)
+  const beadR = Math.max(0.09, melee * 0.12)
+  const beadGeo = new THREE.SphereGeometry(beadR, 10, 8)
+  const seen = new Set<string>()
+  const beadParts: THREE.BufferGeometry[] = []
+  let beads = 0
+  for (let i = 0; i < centres.length; i++) {
+    for (let j = i + 1; j < centres.length; j++) {
+      const a = centres[i]
+      const b = centres[j]
+      const dth = (a.theta - b.theta) * Rb
+      const dist = Math.hypot(dth, a.z - b.z)
+      if (dist > pitch * 1.08) continue
+      const theta = (a.theta + b.theta) / 2
+      const z = (a.z + b.z) / 2
+      const key = `${theta.toFixed(3)}:${z.toFixed(3)}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      beadParts.push(beadGeo.clone().applyMatrix4(ringMatrix(theta, surfaceAt(z) + beadR * 0.25, 0, 0, z)))
+      beads++
+    }
+  }
+  beadGeo.dispose()
+  if (beadParts.length) {
+    const merged = mergeGeometries(beadParts, false)
+    for (const g of beadParts) g.dispose()
+    if (merged) metals.push({ geometry: merged, matrix: new THREE.Matrix4() })
+  }
+
+  const fitsWidth = s.widthMm >= melee * (rows === 1 ? 1.2 : 1.6)
+  return {
+    gems,
+    metals,
+    pockets,
+    warnings,
+    info: {
+      meleeMm: melee,
+      rows,
+      perRow,
+      total: gems.length,
+      railWidthMm: railR * 2,
+      railCount: railGeos.length,
+      beadRadiusMm: beadR,
+      beads,
+      tableProudMm: tableProud,
+      firstRowZ: rowZ[0],
+      lastRowZ: rowZ[rowZ.length - 1],
+      fitsWidth,
+      arcDeg: ((thetaMax - thetaMin) * 180) / Math.PI,
+    },
+  }
+}
+
+export interface SharedProngInfo {
+  stoneCount: number
+  /** 이웃 스톤 사이에 선 공유 프롱 수(한 쌍 = 2개) */
+  sharedPairs: number
+  endProngs: number
+  pitchMm: number
+  gapMm: number
+  postRmm: number
+  barSpanMm: number
+  rowArcMm: number
+}
+
+/**
+ * 공유 프롱 — 스톤을 한 줄로 세우고 이웃한 두 스톤이 프롱 한 쌍(가로 막대 포함)을 함께 씁니다.
+ * 도감(IMG_2458)의 Shared Prong 처럼 금속이 '덤벨' 모양으로 스톤 사이에 걸립니다.
+ */
+function buildSharedProng(
+  params: StoneParams,
+  s: SurfaceInfo,
+  lift: number,
+): { gems: MeshPart[]; metals: MeshPart[]; info: SharedProngInfo; warnings: string[] } {
+  const warnings: string[] = []
+  const size = params.sizeMm
+  const n = clamp(Math.round(params.count), 2, 9)
+  if (Math.round(params.count) < 2) {
+    warnings.push('공유 프롱은 스톤이 2개 이상이어야 합니다 — 스톤 개수를 2개 이상으로 두었습니다.')
+  }
+  const aspect = stoneShape(params.shape).aspect
+  const gap = clamp(size * 0.1, 0.12, 0.34)
+  const pitch = size * aspect + gap
+  const postR = clamp(gap * 0.5 + 0.05, 0.1, 0.26)
+  const crownH = size * (stoneShape(params.shape).cut === 'step' ? 0.17 : 0.155)
+  const Rb = s.outerRadiusMm
+  const radius = Rb + lift
+  const yBand = -lift
+
+  const gemGeo = buildGemGeometry(params.shape, size)
+  const gems: MeshPart[] = []
+  const metals: MeshPart[] = []
+  const post = (x: number, z: number, top: number): THREE.BufferGeometry => {
+    const y0 = yBand - 0.12
+    const y1 = top
+    const dome = postR * 1.05
+    const profile: THREE.Vector2[] = [
+      new THREE.Vector2(0, y0),
+      new THREE.Vector2(postR, y0),
+      new THREE.Vector2(postR * 0.95, y1 - dome * 0.45),
+      new THREE.Vector2(postR * 0.9, y1),
+      new THREE.Vector2(postR * 0.56, y1 + dome * 0.8),
+      new THREE.Vector2(0, y1 + dome),
+    ]
+    const geo = new THREE.LatheGeometry(profile, 12)
+    geo.translate(x, 0, z)
+    return geo
+  }
+  const bar = (x: number, y: number, len: number): THREE.BufferGeometry => {
+    const g = new THREE.CylinderGeometry(postR * 0.62, postR * 0.62, len, 10)
+    g.rotateX(Math.PI / 2)
+    g.translate(x, y, 0)
+    return g
+  }
+
+  const xs: number[] = []
+  for (let k = 0; k < n; k++) xs.push((k - (n - 1) / 2) * pitch)
+  for (const x of xs) gems.push({ geometry: gemGeo, matrix: ringMatrix(0, radius, x, 0, 0) })
+
+  const zOff = size * 0.36
+  const topY = crownH * 0.42
+  const parts: THREE.BufferGeometry[] = []
+  // 이웃 스톤 사이 한 쌍의 프롱 + 가로 막대 (공유 프롱)
+  for (let k = 0; k < n - 1; k++) {
+    const x = (xs[k] + xs[k + 1]) / 2
+    for (const sz of [-1, 1]) parts.push(post(x, sz * zOff, topY))
+    parts.push(bar(x, topY - postR * 0.35, zOff * 2))
+  }
+  // 줄 끝 스톤 바깥면 프롱 (바깥쪽으로 살짝 기울지 않고 수직)
+  for (const dir of [-1, 1]) {
+    const x = dir * (xs[n - 1] + size * aspect * 0.5 + postR * 0.9)
+    for (const sz of [-1, 1]) parts.push(post(x, sz * zOff * 0.92, topY * 0.96))
+  }
+  const merged = mergeGeometries(parts, false)
+  for (const g of parts) g.dispose()
+  if (merged) metals.push({ geometry: merged, matrix: ringMatrix(0, radius, 0, 0, 0) })
+
+  const rowArc = pitch * (n - 1) + size * aspect
+  if (rowArc > Math.PI * Rb * 0.95) {
+    warnings.push(`공유 프롱: 스톤 ${n}개 줄이 밴드 둘레를 넘습니다 — 개수를 줄이거나 스톤을 작게 해 주세요.`)
+  }
+  return {
+    gems,
+    metals,
+    warnings,
+    info: {
+      stoneCount: n,
+      sharedPairs: n - 1,
+      endProngs: 4,
+      pitchMm: pitch,
+      gapMm: gap,
+      postRmm: postR,
+      barSpanMm: zOff * 2,
+      rowArcMm: rowArc,
     },
   }
 }
 
 /**
- * 베젤 — 스톤 윤곽을 그대로 따라가는 일정 두께의 금속 벽.
- * 마이터 보정 덕분에 페어·마퀴즈 팁에서도 벽 두께가 일정합니다.
+ * 베젤 — 스톤 윤곽을 그대로 따라가는 **테이퍼 콜렛 + 말린 테두리(rolled rim)**.
+ *
+ *  · 밑동은 밴드로 넓게 이어지고, 중간은 거들까지 오므라들며,
+ *  · 윗면은 거들 가장자리를 살짝 넘어 안으로 말려 들어가 스톤을 물고 있습니다(실물 베젤).
+ *  · 벽 두께는 0.26~0.5mm 범위(실무 비례)이며 페어·마퀴즈 팁에서도 마이터 보정으로 일정합니다.
  */
 function buildBezelParts(params: StoneParams, outline: Outline): Placed[] {
   const size = params.sizeMm
-  // 실무 베젤: 벽 두께 0.3~0.4mm, 윗면은 거들 바로 위(+0.02d) — 크라운은 드러납니다.
   const wall = clamp(size * 0.062, 0.26, 0.5)
-  const yTop = size * 0.02
-  const yBottom = -size * 0.26
+  const yBottom = -size * 0.27
   const inner = offsetOutline(outline, -0.02)
-  const band = buildBand(
-    inner,
-    offsetOutline(outline, wall),
-    offsetOutline(outline, wall * 0.84),
-    inner,
-    yBottom,
-    yTop,
-  )
+  const cut = stoneShape(params.shape).cut
+  /** 높이 y 에서 크라운 표면이 거들 윤곽선에서 안쪽으로 물러난 거리(mm) */
+  const crownOff = (y: number): number => (crownFactor(cut, y, size) - 1) * (size / 2)
+  // 단면이 도는 순서: 안쪽 밑동 → 바깥 밑동 → 배 → 거들 → 말린 테두리 → 크라운을 무는 끝 → 안쪽
+  const rings: Ring[] = [
+    { pts: inner, y: yBottom },
+    { pts: offsetOutline(outline, wall * 0.5), y: yBottom },
+    { pts: offsetOutline(outline, wall * 0.86), y: -size * 0.16 },
+    { pts: offsetOutline(outline, wall * 0.98), y: -size * 0.01 },
+    { pts: offsetOutline(outline, crownOff(size * 0.02) + wall * 0.62), y: size * 0.02 },
+    { pts: offsetOutline(outline, crownOff(size * 0.05) + wall * 0.08), y: size * 0.05 },
+    { pts: offsetOutline(outline, crownOff(size * 0.015) - 0.012), y: size * 0.015 },
+  ]
   return [
-    { geometry: band, x: 0, y: 0, z: 0 },
+    { geometry: buildRibbon(rings), x: 0, y: 0, z: 0 },
     { geometry: buildSeat(outline, size, -size * 0.03, offsetOutline(outline, wall * 0.9), 0.22), x: 0, y: 0, z: 0 },
   ]
 }
 
 /* ── 배치 ──────────────────────────────────────────────────── */
+
+/** 로컬 (x,y,z) → 반지 좌표. 접선 오프셋 x 는 각도 차이로 환산합니다. */
+export function ringMatrix(
+  theta: number,
+  radius: number,
+  x: number,
+  y: number,
+  z: number,
+  rot?: THREE.Matrix4,
+): THREE.Matrix4 {
+  const ang = theta + x / Math.max(1, radius)
+  const u = new THREE.Vector3(Math.sin(ang), Math.cos(ang), 0) // 방사방향
+  const w = new THREE.Vector3(Math.cos(ang), -Math.sin(ang), 0) // 접선방향
+  const zAxis = new THREE.Vector3().crossVectors(w, u)
+  const m = new THREE.Matrix4().makeBasis(w, u, zAxis)
+  if (rot) m.multiply(rot)
+  const pos = u.multiplyScalar(radius + y).add(new THREE.Vector3(0, 0, z))
+  m.setPosition(pos)
+  return m
+}
+
+/** (z, y) 단면을 x 축으로 밀어 만든 각기둥 — 채널 레일처럼 길게 뻗은 금속부 */
+function extrudeZ(profile: Vec2[], x0: number, x1: number): THREE.BufferGeometry {
+  const n = profile.length
+  const positions: number[] = []
+  const indices: number[] = []
+  for (let s = 0; s < 2; s++) {
+    const x = s === 0 ? x0 : x1
+    for (const p of profile) positions.push(x, p[1], p[0])
+  }
+  for (let i = 0; i < n; i++) {
+    const i2 = (i + 1) % n
+    indices.push(i, i2, n + i, i2, n + i2, n + i)
+  }
+  // 양 끝 캡 — 단면 도심에서 부채꼴로 닫습니다(수밀).
+  const cz = profile.reduce((s, p) => s + p[0], 0) / n
+  const cy = profile.reduce((s, p) => s + p[1], 0) / n
+  for (const side of [0, 1]) {
+    const x = side === 0 ? x0 : x1
+    const ci = positions.length / 3
+    positions.push(x, cy, cz)
+    const base = side * n
+    for (let i = 0; i < n; i++) {
+      const i2 = (i + 1) % n
+      if (side === 0) indices.push(ci, base + i2, base + i)
+      else indices.push(ci, base + i, base + i2)
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setIndex(indices)
+  outward(geo)
+  geo.computeVertexNormals()
+  geo.computeBoundingSphere()
+  return geo
+}
+
+/**
+ * 둘레를 따라 놓인 원형 돌기(레일) — 파베 테두리처럼 밴드 표면을 따라 길게 돌출된 금속.
+ * surfaceR(a) 는 축방향 위치 a 에서 밴드 바깥면의 반지름(mm)입니다.
+ */
+function buildArcRidge(
+  surfaceR: (a: number) => number,
+  z: number,
+  theta0: number,
+  theta1: number,
+  radius: number,
+  steps: number,
+  segs = 8,
+): THREE.BufferGeometry {
+  const positions: number[] = []
+  const indices: number[] = []
+  const cols = steps + 1
+  for (let i = 0; i < cols; i++) {
+    const theta = theta0 + ((theta1 - theta0) * i) / steps
+    const sin = Math.sin(theta)
+    const cos = Math.cos(theta)
+    for (let k = 0; k < segs; k++) {
+      const ang = (k / segs) * Math.PI * 2
+      const r = surfaceR(z) - radius * 0.42 + radius * Math.cos(ang)
+      const a = z + radius * Math.sin(ang)
+      positions.push(r * sin, r * cos, a)
+    }
+  }
+  for (let i = 0; i < steps; i++) {
+    for (let k = 0; k < segs; k++) {
+      const k2 = (k + 1) % segs
+      const a = i * segs + k
+      const b = i * segs + k2
+      const c = (i + 1) * segs + k2
+      const d = (i + 1) * segs + k
+      indices.push(a, b, d, b, c, d)
+    }
+  }
+  // 양 끝 캡
+  for (const i of [0, steps]) {
+    const theta = theta0 + ((theta1 - theta0) * i) / steps
+    const ci = positions.length / 3
+    const r = surfaceR(z) - radius * 0.42
+    positions.push(r * Math.sin(theta), r * Math.cos(theta), z)
+    const base = i * segs
+    for (let k = 0; k < segs; k++) {
+      const k2 = (k + 1) % segs
+      if (i === 0) indices.push(ci, base + k2, base + k)
+      else indices.push(ci, base + k, base + k2)
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setIndex(indices)
+  outward(geo)
+  geo.computeVertexNormals()
+  geo.computeBoundingSphere()
+  return geo
+}
+
+/** 밴드 표면 정보 — 파베·공유 프롱처럼 밴드 위에 직접 얹는 세팅이 씁니다. */
+export interface SurfaceInfo {
+  /** 밴드 최대 바깥 반지름(mm) */
+  outerRadiusMm: number
+  /** 축방향 위치 a(mm)에서의 바깥면 반지름(mm) — 없으면 최대 반지름으로 봅니다 */
+  outerRadiusAt?: (a: number) => number
+  widthMm: number
+  thicknessMm: number
+}
 
 /** 부품 하나가 스톤 로컬 +x(접선) 방향으로 차지하는 최대 반경(mm) */
 function partExtentX(p: Placed): number {
@@ -1120,6 +1601,8 @@ export interface SettingInfo {
   halo?: HaloInfo
   prongs?: ProngInfo
   flush?: FlushInfo
+  pave?: PaveInfo
+  sharedProng?: SharedProngInfo
 }
 
 /** 플러쉬 세팅 — 테이블이 밴드 표면보다 살짝 위로 나오는 정도(mm) */
@@ -1159,7 +1642,14 @@ export function crownHeightAtFactor(cut: StoneCut, frac: number, sizeMm: number)
 
 export function buildStones(
   params: StoneParams,
-  ring: { outerRadiusMm: number; profileRadial?: number; widthMm?: number; thicknessMm?: number },
+  ring: {
+    outerRadiusMm: number
+    profileRadial?: number
+    widthMm?: number
+    thicknessMm?: number
+    /** 축방향 위치 a(mm)에서의 밴드 바깥면 반지름 — 파베가 밴드 곡면을 따라가려면 필요합니다 */
+    outerRadiusAt?: (axialMm: number) => number
+  },
 ): StoneLayout {
   const warnings: string[] = []
   const Rb = ring.outerRadiusMm
@@ -1236,6 +1726,41 @@ export function buildStones(
     return Math.max(outer, bore)
   }
 
+  // 파베 · 공유 프롱 — 스톤을 한 줄/여러 줄로 직접 배치하는 세팅이라
+  // 각도 배치 루프를 거치지 않고 여기서 바로 완성합니다.
+  if (params.setting === 'pave' || params.setting === 'sharedProng') {
+    const surface: SurfaceInfo = {
+      outerRadiusMm: Rb,
+      outerRadiusAt: ring.outerRadiusAt,
+      widthMm: ring.widthMm ?? 4,
+      thicknessMm: ring.thicknessMm ?? 1.8,
+    }
+    if (params.setting === 'pave') {
+      const p = buildPave(params, surface)
+      warnings.push(...p.warnings)
+      return {
+        gems: p.gems,
+        metals: p.metals,
+        warnings,
+        stoneFootprintMm: p.info.meleeMm * p.info.rows,
+        stepDeg: 0,
+        info: { pave: p.info },
+        pockets: p.pockets,
+      }
+    }
+    const sp = buildSharedProng(params, surface, lift)
+    warnings.push(...sp.warnings)
+    return {
+      gems: sp.gems,
+      metals: sp.metals,
+      warnings,
+      stoneFootprintMm: sp.info.pitchMm * (sp.info.stoneCount - 1) + params.sizeMm,
+      stepDeg: 0,
+      info: { sharedProng: sp.info },
+      pockets: [],
+    }
+  }
+
   switch (params.setting) {
     case 'flush': {
       const maxStoneMm = Math.max(1.5, (thickness - 0.2) / 0.614)
@@ -1270,13 +1795,15 @@ export function buildStones(
       info.halo = h.info
       break
     }
-    case 'channel': {
-      const c = buildChannel(params, lift)
+    case 'channel':
+    case 'barChannel': {
+      const c = buildChannel(params, lift, params.setting === 'barChannel')
       settingGems = c.gems
       settingMetals = [
         ...c.metals,
         {
-          geometry: buildSeat(outline, params.sizeMm, -params.sizeMm * 0.12, scaleOutline(outline, 0.78), 0.34),
+          // 센터 스톤 받침 — 파빌리온을 따라 오므라드는 작은 콜렛(넓적한 접시가 되지 않게)
+          geometry: buildSeat(outline, params.sizeMm, -params.sizeMm * 0.17, scaleOutline(outline, 0.56), 0.3),
           x: 0,
           y: 0,
           z: 0,
@@ -1297,13 +1824,19 @@ export function buildStones(
       })
       settingMetals = [
         ...p.parts,
-        {
-          geometry: buildBasket(outline, params.sizeMm, yPlate),
+        { geometry: buildBasket(outline, params.sizeMm, yPlate), x: 0, y: 0, z: 0 },
+        { geometry: buildGalleryRail(outline, params.sizeMm, yPlate, lift), x: 0, y: 0, z: 0 },
+      ]
+      // 단석은 밴드에서 바스켓으로 올라가는 캐서드럴 브리지를 함께 만들어
+      // 헤드가 밴드 위에 뜨지 않고 금속이 이어집니다(다석 밴드는 실루엣을 살려 생략).
+      if (count === 1) {
+        settingMetals.push({
+          geometry: buildCathedral(outline, params.sizeMm, yPlate, lift, ring.widthMm ?? 4),
           x: 0,
           y: 0,
           z: 0,
-        },
-      ]
+        })
+      }
       info.prongs = p.info
       break
     }
@@ -1334,17 +1867,8 @@ export function buildStones(
   const thetas: number[] = []
 
   /** 로컬 (x,y,z) → 반지 좌표. 접선 오프셋 x 는 각도 차이로 환산합니다. */
-  const place = (theta: number, radius: number, x: number, y: number, z: number, rot?: THREE.Matrix4): THREE.Matrix4 => {
-    const ang = theta + x / Math.max(1, radius)
-    const u = new THREE.Vector3(Math.sin(ang), Math.cos(ang), 0) // 방사방향
-    const w = new THREE.Vector3(Math.cos(ang), -Math.sin(ang), 0) // 접선방향
-    const zAxis = new THREE.Vector3().crossVectors(w, u)
-    const m = new THREE.Matrix4().makeBasis(w, u, zAxis)
-    if (rot) m.multiply(rot)
-    const pos = u.multiplyScalar(radius + y).add(new THREE.Vector3(0, 0, z))
-    m.setPosition(pos)
-    return m
-  }
+  const place = (theta: number, radius: number, x: number, y: number, z: number, rot?: THREE.Matrix4): THREE.Matrix4 =>
+    ringMatrix(theta, radius, x, y, z, rot)
 
   for (let k = 0; k < count; k++) {
     const theta = -total / 2 + k * stepRad + offset
