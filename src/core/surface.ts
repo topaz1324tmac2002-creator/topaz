@@ -208,7 +208,7 @@ function buildField(id: SurfaceTextureId, size: number): FieldResult {
     case 'hammered': {
       // 망치 자국 — 세포마다 다른 기울기로 두드려 편 평평한 패싯.
       // (실제 해머드 마감은 둥근 돌기가 아니라 납작한 면이 어긋나 겹칩니다.)
-      const f = makeVoronoi(7, 0.95, rng, 0.3)
+      const f = makeVoronoi(9, 0.95, rng, 0.3)
       const facetNx = new Float32Array(n)
       const facetNy = new Float32Array(n)
       for (let y = 0; y < size; y++) {

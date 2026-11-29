@@ -52,6 +52,8 @@ export class RingScene {
   private band: RingBuild | null = null
   private bandMesh: THREE.Mesh | null = null
   private bandMaterial: THREE.MeshPhysicalMaterial
+  /** 안쪽·옆면용 매끈한 광택 재질 — 질감은 바깥면에만 입힙니다(실무 마감과 같음) */
+  private bandPlainMaterial: THREE.MeshPhysicalMaterial
   private gemMaterial: THREE.MeshPhysicalMaterial
   private surfaceNormal: THREE.DataTexture | null = null
   private surfaceRough: THREE.DataTexture | null = null
@@ -139,6 +141,8 @@ export class RingScene {
       clearcoat: 0.35,
       clearcoatRoughness: 0.18,
     })
+    this.bandPlainMaterial = this.bandMaterial.clone()
+    this.bandPlainMaterial.roughness = METALS[design.metal].roughness
     this.gemMaterial = new THREE.MeshPhysicalMaterial({
       color: GEMS[design.stone.gem].color,
       metalness: 0,
@@ -291,6 +295,7 @@ export class RingScene {
     this.surfaceRough?.dispose()
     this.pmrem.dispose()
     this.bandMaterial.dispose()
+    this.bandPlainMaterial.dispose()
     this.gemMaterial.dispose()
     this.renderer.dispose()
     if (this.renderer.domElement.parentElement === this.container) {
@@ -354,7 +359,7 @@ export class RingScene {
     }
     this.band = band
 
-    const bandMesh = new THREE.Mesh(band.geometry, this.bandMaterial)
+    const bandMesh = new THREE.Mesh(band.geometry, [this.bandMaterial, this.bandPlainMaterial])
     bandMesh.name = 'band'
     this.bandMesh = bandMesh
     this.ringGroup.add(bandMesh)
@@ -446,6 +451,9 @@ export class RingScene {
   private applyMetal(metalId: MetalId): void {
     const metal = METALS[metalId]
     this.bandMaterial.color.setHex(metal.color)
+    this.bandPlainMaterial.color.setHex(metal.color)
+    this.bandPlainMaterial.roughness = metal.roughness
+    this.bandPlainMaterial.needsUpdate = true
     // 질감 맵을 쓰는 마감은 러프니스맵 × 1 로 계산되므로 재질 거칠기는 1 로 둡니다.
     const tex = surfaceTexture(this.design.band.texture)
     this.bandMaterial.roughness = tex.smooth ? metal.roughness : 1

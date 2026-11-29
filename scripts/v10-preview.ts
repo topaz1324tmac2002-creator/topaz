@@ -68,6 +68,8 @@ interface Tri {
   uv: [number, number][] | null
   color: THREE.Color
   metal: boolean
+  /** 밴드 바깥면(질감이 얹히는 면)인지 — 안쪽·옆면은 매끈한 광택으로 그립니다 */
+  textured: boolean
 }
 
 function collect(parts: MeshPart[], color: THREE.Color, metal: boolean, out: Tri[]): void {
@@ -76,23 +78,27 @@ function collect(parts: MeshPart[], color: THREE.Color, metal: boolean, out: Tri
     const pos = geo.getAttribute('position') as THREE.BufferAttribute
     const uvAttr = geo.getAttribute('uv') as THREE.BufferAttribute | undefined
     const idx = geo.getIndex()
-    const count = idx ? idx.count : pos.count
+    const groups = geo.groups && geo.groups.length ? geo.groups : [{ start: 0, count: idx ? idx.count : pos.count, materialIndex: 0 }]
     const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]
-    for (let t = 0; t < count; t += 3) {
-      const uv: [number, number][] = []
-      for (let k = 0; k < 3; k++) {
-        const i = idx ? idx.getX(t + k) : t + k
-        v[k].set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(part.matrix)
-        if (uvAttr) uv.push([uvAttr.getX(i), uvAttr.getY(i)])
+    for (const grp of groups) {
+      const textured = (grp.materialIndex ?? 0) === 0
+      for (let t = grp.start; t < grp.start + grp.count; t += 3) {
+        const uv: [number, number][] = []
+        for (let k = 0; k < 3; k++) {
+          const i = idx ? idx.getX(t + k) : t + k
+          v[k].set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(part.matrix)
+          if (uvAttr) uv.push([uvAttr.getX(i), uvAttr.getY(i)])
+        }
+        const n = new THREE.Vector3().subVectors(v[1], v[0]).cross(new THREE.Vector3().subVectors(v[2], v[0])).normalize()
+        out.push({
+          v: [v[0].clone(), v[1].clone(), v[2].clone()],
+          n,
+          uv: uv.length === 3 ? uv : null,
+          color,
+          metal,
+          textured,
+        })
       }
-      const n = new THREE.Vector3().subVectors(v[1], v[0]).cross(new THREE.Vector3().subVectors(v[2], v[0])).normalize()
-      out.push({
-        v: [v[0].clone(), v[1].clone(), v[2].clone()],
-        n,
-        uv: uv.length === 3 ? uv : null,
-        color,
-        metal,
-      })
     }
   }
 }
@@ -196,7 +202,7 @@ function render(
         const V = new THREE.Vector3().subVectors(view.eye, pos0).normalize()
         if (N.dot(V) < 0) N.negate()
         let rough = 0.14
-        if (maps && tri.metal && tri.uv && T && B) {
+        if (maps && tri.metal && tri.textured && tri.uv && T && B) {
           const [u0, v0] = tri.uv[0]
           const [u1, v1] = tri.uv[1]
           const [u2, v2] = tri.uv[2]

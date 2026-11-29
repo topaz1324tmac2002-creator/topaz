@@ -159,8 +159,8 @@ export const SURFACE_TEXTURES: {
     clearcoat: 0.3,
     clearcoatRoughness: 0.18,
     normalScale: 1.15,
-    patternMm: 3.2,
-    heightMm: 0.16,
+    patternMm: 1.9,
+    heightMm: 0.12,
   },
   {
     id: 'satin',

@@ -89,6 +89,8 @@ export interface ProfileResult {
   maxRadial: number
   /** 단면적 mm² */
   area: number
+  /** 바깥면(질감이 얹히는 면)에 속하는 정점 수 — points 의 앞쪽부터 이어집니다 */
+  outerCount: number
   /** 트위스트(나선 리브) 변조 정보 — 없으면 일반 단면 */
   twist?: TwistSpec
 }
@@ -199,10 +201,13 @@ export function buildProfile(band: BandParams): ProfileResult {
   // 수밀 유지: 필렛이 겹쳐 루프가 뒤집히면(면적이 0) 필렛 없이 다시 만듭니다.
   if (polygonArea(rounded) < 1e-3) rounded = removeDuplicates(points)
 
+  // 바깥면에 속하는 정점 수 — 필렛으로 점이 늘어난 만큼 비율로 추정합니다.
+  const outerCount = Math.max(2, Math.min(rounded.length - 2, Math.round((outerA.length / points.length) * rounded.length)))
+
   const baseRadial = rounded.reduce((m, p) => Math.max(m, p[0]), 0)
   const twist = band.twist ? twistSpec(band, baseRadial) : undefined
   const maxRadial = twist ? baseRadial + twist.amp : baseRadial
-  return { points: rounded, maxRadial, area: polygonArea(rounded), twist }
+  return { points: rounded, maxRadial, area: polygonArea(rounded), outerCount, twist }
 }
 
 /** 바깥 모서리 필렛 — 단면 형상마다 다른 모서리 대우 */
@@ -293,10 +298,14 @@ export function buildTubeGeometry(
   pockets: BandPocket[] = [],
   /** uv 를 mm 단위로 만들 때 곱하는 값 (1/밴드폭) — 질감 맵이 밴드 위에서 늘어나지 않게 합니다 */
   uvScale = 1,
+  /** 바깥면 정점 수 — 주지 않으면 질감 그룹을 나누지 않습니다 */
+  outerCount = 0,
 ): THREE.BufferGeometry {
   const P = profile.length
   const S = Math.max(8, Math.round(segments))
-  const count = S * P
+  // 이음매(θ=0)에서 uv 가 0 으로 되돌아가며 텍스처가 뭉개지지 않도록
+  // 마지막 열(i=S)을 한 번 더 두고 u 를 끝까지 이어 줍니다(위치는 i=0 과 같음).
+  const count = (S + 1) * P
   const positions = new Float32Array(count * 3)
   const uvs = new Float32Array(count * 2)
 
@@ -306,7 +315,7 @@ export function buildTubeGeometry(
     cum.push(cum[j - 1] + len(sub(profile[j], profile[j - 1])))
   }
   const maxRadial = profile.reduce((m, p) => Math.max(m, p[0]), 0)
-  for (let i = 0; i < S; i++) {
+  for (let i = 0; i <= S; i++) {
     const theta = (i / S) * Math.PI * 2
     const sin = Math.sin(theta)
     const cos = Math.cos(theta)
@@ -343,29 +352,34 @@ export function buildTubeGeometry(
     }
   }
 
-  const indices = new Uint32Array(S * P * 6)
-  let n = 0
-  for (let i = 0; i < S; i++) {
-    const i2 = (i + 1) % S
-    for (let j = 0; j < P; j++) {
-      const j2 = (j + 1) % P
-      const a = i * P + j
-      const b = i * P + j2
-      const c = i2 * P + j2
-      const d = i2 * P + j
-      indices[n++] = a
-      indices[n++] = b
-      indices[n++] = d
-      indices[n++] = b
-      indices[n++] = c
-      indices[n++] = d
-    }
+  // 삼각형을 "바깥면"과 "나머지(안쪽·옆면)" 두 그룹으로 나눠 내보냅니다.
+  // 뷰어는 바깥면에만 질감 재질을 입히고 안쪽은 매끈한 광택(유광)으로 남길 수 있습니다.
+  const outerJ = outerCount > 1 && outerCount < P ? outerCount - 1 : P
+  const tris: number[] = []
+  const pushQuad = (i: number, j: number): void => {
+    const i2 = i + 1
+    const j2 = (j + 1) % P
+    const a = i * P + j
+    const b = i * P + j2
+    const c = i2 * P + j2
+    const d = i2 * P + j
+    tris.push(a, b, d, b, c, d)
   }
+  for (let i = 0; i < S; i++) for (let j = 0; j < outerJ; j++) pushQuad(i, j)
+  const outerTris = tris.length
+  for (let i = 0; i < S; i++) for (let j = outerJ; j < P; j++) pushQuad(i, j)
+  const indices = new Uint32Array(tris)
 
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
   geo.setIndex(new THREE.BufferAttribute(indices, 1))
+  if (outerTris > 0 && outerTris < indices.length) {
+    geo.addGroup(0, outerTris, 0)
+    geo.addGroup(outerTris, indices.length - outerTris, 1)
+  } else {
+    geo.addGroup(0, indices.length, 0)
+  }
   ensureOutwardWinding(geo)
   geo.computeVertexNormals()
   geo.computeBoundingSphere()
@@ -461,7 +475,7 @@ export function buildRing(band: BandParams, pockets: BandPocket[] = []): RingBui
   const circumference = 2 * Math.PI * innerRadiusMm
   const stepMm = pockets.length ? 0.075 : 0.34
   const segments = Math.min(1200, Math.max(96, Math.round(circumference / stepMm)))
-  const geometry = buildTubeGeometry(profile.points, innerRadiusMm, segments, profile.twist, pockets, 1 / band.widthMm)
+  const geometry = buildTubeGeometry(profile.points, innerRadiusMm, segments, profile.twist, pockets, 1 / band.widthMm, profile.outerCount)
   return {
     geometry,
     innerDiameterMm,
