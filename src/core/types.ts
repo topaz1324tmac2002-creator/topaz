@@ -1,5 +1,5 @@
 /**
- * 주얼리 스튜디오 — 도메인 타입
+ * Kim Young-hoon's Jewelry Lab — 도메인 타입
  *
  * 이 파일 이하 src/core/* 는 DOM·React에 의존하지 않는 순수 모듈입니다.
  * (PRD 5.3의 packages/geometry·catalog·export 경계와 1:1 대응하도록 폴더를 나눴습니다.)

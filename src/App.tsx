@@ -90,8 +90,8 @@ export default function App(): JSX.Element {
             ◎
           </span>
           <div className="brand-text">
-            <strong>김영훈의 주얼리 스튜디오</strong>
-            <small>RingStudio · 디자인 → 검증 → STL</small>
+            <strong>Kim Young-hoon's Jewelry Lab</strong>
+            <small>Jewelry Lab · 디자인 → 검증 → STL</small>
           </div>
         </div>
 
