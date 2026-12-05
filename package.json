@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Kim Young-hoon's Jewelry Lab — 브라우저에서 반지를 디자인하고 STL로 내보내는 웹앱 (1차 프로토타입)",
+  "description": "김영훈의 Jewelry Lab — 브라우저에서 반지를 디자인하고 STL로 내보내는 웹앱 (1차 프로토타입)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
