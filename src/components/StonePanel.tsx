@@ -1,5 +1,18 @@
 import { useStore } from '../store'
-import { GEMS, GEM_ORDER, SETTINGS, STONE_SHAPES, ksToInnerDiameter, stoneShape } from '../core/catalog'
+import {
+  GEMS,
+  GEM_ORDER,
+  PRONG_COUNTS,
+  PRONG_TYPES,
+  SETTINGS,
+  STONE_SHAPES,
+  isBandSeated,
+  ksToInnerDiameter,
+  prongCountId,
+  settingLabel,
+  stoneShape,
+  usesProngs,
+} from '../core/catalog'
 import { estimateCarat } from '../core/stones'
 import { Segmented, Section, Slider, Stat } from './controls'
 
@@ -12,6 +25,9 @@ export function StonePanel({ warnings }: { warnings: string[] }): JSX.Element {
   const spec = stoneShape(stone.shape)
   const footprint = stone.sizeMm * spec.aspect
   const setting = SETTINGS.find((s) => s.id === stone.setting)
+  const prongMode = usesProngs(stone.setting)
+  const countId = prongCountId(stone.prongCount, stone.prongOrient)
+  const prongCountSpec = PRONG_COUNTS.find((p) => p.id === countId) ?? PRONG_COUNTS[2]
 
   return (
     <div className="stack">
@@ -68,23 +84,37 @@ export function StonePanel({ warnings }: { warnings: string[] }): JSX.Element {
         </p>
       </Section>
 
-      <Section title="세팅">
+      <Section title="세팅" aside={<span className="badge soft">{settingLabel(stone.setting)}</span>}>
         <Segmented
-          label="세팅 방식"
+          label="세팅 스타일"
           value={stone.setting}
-          wrap={SETTINGS.length > 5}
+          dense
           options={SETTINGS.map((s) => ({ value: s.id, label: s.label }))}
           hint={setting?.hint}
           onChange={(v) => patchStone({ setting: v }, 'stone:setting')}
         />
-        {stone.setting === 'flush' ? (
-          <p className="field-hint">
-            이 밴드 두께 {band.thicknessMm.toFixed(1)}mm 에서 플러쉬가 가능한 스톤은 약{' '}
-            {Math.max(1.5, (band.thicknessMm - 0.2) / 0.614).toFixed(1)}mm 이하입니다. 테이블은 밴드 표면보다
-            0.05mm 만 나옵니다.
-          </p>
-        ) : null}
-        {stone.setting === 'prong4' || stone.setting === 'prong6' ? (
+      </Section>
+
+      {prongMode ? (
+        <Section title="프롱" aside={<span className="badge soft">{`${prongCountSpec.label} · ${PRONG_TYPES.find((t) => t.id === stone.prongType)?.label ?? ''}`}</span>}>
+          <Segmented
+            label="프롱 타입"
+            value={stone.prongType}
+            options={PRONG_TYPES.map((t) => ({ value: t.id, label: t.label }))}
+            hint={PRONG_TYPES.find((t) => t.id === stone.prongType)?.hint}
+            onChange={(v) => patchStone({ prongType: v }, 'stone:prongType')}
+          />
+          <Segmented
+            label="프롱 개수 · 방향"
+            value={countId}
+            wrap
+            options={PRONG_COUNTS.map((p) => ({ value: p.id, label: p.label }))}
+            hint={prongCountSpec.hint}
+            onChange={(v) => {
+              const spec2 = PRONG_COUNTS.find((p) => p.id === v)
+              if (spec2) patchStone({ prongCount: spec2.count, prongOrient: spec2.orient }, 'stone:prongCount')
+            }}
+          />
           <Slider
             label="프롱 지름"
             value={stone.prongMm}
@@ -93,25 +123,38 @@ export function StonePanel({ warnings }: { warnings: string[] }): JSX.Element {
             step={0.05}
             unit="mm"
             decimals={2}
+            hint="스톤 지름의 0.34배를 넘으면 자동으로 가늘게 맞춥니다."
             onChange={(v) => patchStone({ prongMm: v }, 'stone:prong')}
           />
+        </Section>
+      ) : null}
+
+      <Section title="배치" >
+        {stone.setting === 'flush' || stone.setting === 'brightCut' ? (
+          <p className="field-hint">
+            이 밴드 두께 {band.thicknessMm.toFixed(1)}mm 에서 자리를 파고 앉힐 수 있는 스톤은 약{' '}
+            {Math.max(1.5, (band.thicknessMm - 0.2) / 0.614).toFixed(1)}mm 이하입니다. 파빌리온이 두께를 넘으면
+            스톤을 조금 띄워 손가락 면을 뚫지 않게 하고 경고합니다.
+          </p>
         ) : null}
-        <Slider
-          label="배치 회전"
-          value={stone.rotationDeg}
-          min={-90}
-          max={90}
-          step={1}
-          unit="°"
-          onChange={(v) => patchStone({ rotationDeg: v }, 'stone:rotation')}
-        />
+        {isBandSeated(stone.setting) || stone.setting === 'pave' || stone.setting === 'sharedProng' || stone.setting === 'channel' ? null : (
+          <Slider
+            label="배치 회전"
+            value={stone.rotationDeg}
+            min={-90}
+            max={90}
+            step={1}
+            unit="°"
+            onChange={(v) => patchStone({ rotationDeg: v }, 'stone:rotation')}
+          />
+        )}
       </Section>
 
       <Section title="배치 검증">
         <div className="stats-grid">
           <Stat label="스톤 외접" value={footprint.toFixed(1)} unit="mm" />
           <Stat label="밴드 원주" value={circumference.toFixed(1)} unit="mm" />
-          <Stat label="세팅" value={setting?.label ?? '-'} />
+          <Stat label="세팅" value={settingLabel(stone.setting)} />
         </div>
         {warnings.length === 0 ? (
           <p className="field-hint ok-text">간섭 없음 — 이웃 스톤 사이 최소 금속 두께가 확보되어 있습니다.</p>

@@ -11,6 +11,9 @@ import type {
   Metal,
   MetalId,
   OutsideProfile,
+  ProngCount,
+  ProngOrient,
+  ProngType,
   ProfileId,
   SettingType,
   StoneCut,
@@ -265,21 +268,68 @@ export function stoneDimensions(shape: StoneShape, sizeMm: number): { width: num
 }
 
 export const SETTINGS: { id: SettingType; label: string; hint: string }[] = [
-  { id: 'prong4', label: '프롱 4', hint: '프롱: 금속 다리 4개로 스톤을 잡습니다. 빛이 잘 들어가 반짝임이 좋습니다.' },
-  { id: 'prong6', label: '프롱 6', hint: '프롱: 다리 6개. 큰 스톤을 더 단단히 잡습니다.' },
+  {
+    id: 'basket',
+    label: '바스켓',
+    hint: '바스켓: 열린 프레임 바스켓 위에 프롱으로 스톤을 얹습니다. 빛이 가장 잘 들어가 반짝임이 좋고, 프롱 타입·개수로 모양을 바꿉니다(도감의 Basket).',
+  },
+  {
+    id: 'pegHead',
+    label: '페그 헤드',
+    hint: '페그 헤드: V자 4프롱 헤드와 중앙 페그 기둥으로 스톤을 밴드보다 높이 띄웁니다 — 작은 스톤도 도드라져 보입니다(도감의 Peg Head).',
+  },
+  {
+    id: 'decorative',
+    label: '데코레이티브',
+    hint: '데코레이티브: 튤립처럼 벌어진 장식 갤러리(6프롱)가 스톤을 감쌉니다 — 보안성과 장식을 함께 갖춘 고전 헤드(도감의 Decorative).',
+  },
+  {
+    id: 'vProng',
+    label: 'V 프롱',
+    hint: 'V 프롱(셰브론): 발톱을 V자로 세워 스톤 모서리를 감싸 잡습니다. 페어·마퀴즈·에메랄드 같은 각진·뾰족한 스톤에 특히 잘 맞습니다(도감의 V-Prong).',
+  },
+  { id: 'bezel', label: '베젤', hint: '베젤: 스톤 둘레를 금속 테로 감쌉니다. 프롱보다 안전하지만 스톤이 조금 작아 보입니다.' },
+  {
+    id: 'halfBezel',
+    label: '하프 베젤',
+    hint: '하프 베젤: 양쪽(폭 방향)만 곡선 벽으로 감싸고 앞뒤는 열어 둡니다 — 베젤의 보호와 프롱의 개방감을 함께 가집니다(도감의 Half Bezel).',
+  },
+  {
+    id: 'barChannel',
+    label: '바/채널',
+    hint: '바/채널: 두 금속 벽 사이에 스톤을 물리고 스톤 사이마다 가로 막대(바)를 세워 하나씩 잡습니다 — 숄더에 촘촘히 쓰는 방식(도감의 Bar/Channel).',
+  },
+  {
+    id: 'channel',
+    label: '채널',
+    hint: '채널: 두 개의 금속 벽 사이에 작은 스톤을 나란히 물려 넣습니다(숄더 장식).',
+  },
+  {
+    id: 'brightCut',
+    label: '브라이트 컷',
+    hint: '브라이트 컷: 밴드 위에 사각 모따기 홈을 파고 그 안에 스톤을 앉힌 뒤 네 모서리를 비드 프롱으로 잡습니다 — 홈의 광택면이 반짝임을 더합니다(도감의 Bright-Cut).',
+  },
+  {
+    id: 'bridgeAccent',
+    label: '브리지 액센트',
+    hint: '브리지 액센트: 메인 바스켓 아래 브리지(숄더)에 작은 포인트 스톤을 하나 더 세팅합니다 — 헤드를 한층 화려하게(도감의 Bridge Accent).',
+  },
+  {
+    id: 'illusion',
+    label: '일루전',
+    hint: '일루전: 반사 각면 메탈 플레이트가 작은 센터 스톤을 감싸 실제보다 크게 보이게 합니다 — 4프롱 바스켓 구조(도감의 Illusion).',
+  },
+  {
+    id: 'trellis',
+    label: '트렐리스',
+    hint: '트렐리스: 스톤 사이를 X자로 교차하는 지지대가 감싸 잡는 3석 구조 — 옆에서 보면 격자 창이 보입니다(도감의 Trellis).',
+  },
   {
     id: 'sharedProng',
     label: '공유 프롱',
     hint: '공유 프롱: 스톤을 한 줄로 세우고 이웃한 두 스톤이 프롱 한 쌍을 함께 씁니다 — 같은 크기 스톤을 촘촘히(도감의 Shared Prong).',
   },
-  { id: 'bezel', label: '베젤', hint: '베젤: 스톤 둘레를 금속 테로 감쌉니다. 프롱보다 안전하지만 스톤이 작아 보입니다.' },
   { id: 'halo', label: '헤일로', hint: '헤일로: 센터 스톤 둘레를 같은 윤곽의 작은 메레 스톤이 감쌉니다. 스톤이 크게 보입니다.' },
-  { id: 'channel', label: '채널', hint: '채널: 두 개의 금속 벽 사이에 작은 스톤을 나란히 물려 넣습니다(숄더 장식).' },
-  {
-    id: 'barChannel',
-    label: '바 채널',
-    hint: '바 채널: 채널 홈 안 스톤 사이마다 가로 막대(바)를 세워 스톤을 하나씩 잡습니다 — 채널보다 스톤이 단단히 고정됩니다(도감의 Bar Channel).',
-  },
   {
     id: 'pave',
     label: '파베',
@@ -292,8 +342,49 @@ export const SETTINGS: { id: SettingType; label: string; hint: string }[] = [
   },
 ]
 
+/** 프롱을 쓰는 세팅인지 — 프롱 타입·개수 선택을 보여줄지 판단합니다. */
+export function usesProngs(id: SettingType): boolean {
+  return id === 'basket' || id === 'pegHead' || id === 'decorative' || id === 'vProng' || id === 'bridgeAccent' || id === 'illusion' || id === 'prong4' || id === 'prong6'
+}
+
+/** 밴드에 직접 자리(홈)를 파는 세팅인지 */
+export function isBandSeated(id: SettingType): boolean {
+  return id === 'flush' || id === 'brightCut'
+}
+
 export function settingLabel(id: SettingType): string {
   return SETTINGS.find((s) => s.id === id)?.label ?? id
+}
+
+/** 프롱 타입 5종 (도감의 Prong Types) */
+export const PRONG_TYPES: { id: ProngType; label: string; hint: string }[] = [
+  { id: 'single', label: '싱글', hint: '싱글 프롱: 자리마다 발 하나. 가장 흔하고 빛이 잘 들어갑니다.' },
+  { id: 'double', label: '더블', hint: '더블 프롱: 자리마다 가는 발 두 개를 나란히 세워 스톤을 더 단단히 잡습니다(도감의 Double Prong).' },
+  { id: 'triple', label: '트리플', hint: '트리플 프롱: 자리마다 발 세 개 — 큰 스톤의 보안성을 높입니다(도감의 Triple).' },
+  { id: 'claw', label: '클로', hint: '클로 프롱: 끝이 뾰족한 발톱 모양으로 스톤 모서리를 파고들어 잡습니다(도감의 Double Claw 계열).' },
+  { id: 'decorative', label: '데코', hint: '데코 더블: 더블 프롱 사이에 장식 비드를 얹은 형태 — 장식성과 보안성을 함께(도감의 Decorative Double).' },
+]
+
+/** 프롱 개수·방향 6종 (도감의 Prong Count & Orientation) */
+export const PRONG_COUNTS: {
+  id: string
+  count: ProngCount
+  orient: ProngOrient
+  label: string
+  hint: string
+}[] = [
+  { id: '2v', count: 2, orient: 'vertical', label: '2 · 세로', hint: '2발 세로: 스톤 위·아래(폭 방향)에 발 하나씩 — 면에서 볼 때 12시·6시.' },
+  { id: '2h', count: 2, orient: 'horizontal', label: '2 · 가로', hint: '2발 가로: 스톤 좌우(접선 방향)에 발 하나씩 — 면에서 볼 때 3시·9시.' },
+  { id: '4s', count: 4, orient: 'standard', label: '4 · 기본', hint: '4발 기본: 네 모서리에 45° 대각으로 발을 세우는 가장 흔한 배치.' },
+  { id: '4c', count: 4, orient: 'compass', label: '4 · 십자', hint: '4발 십자: 동·서·남·북(0°/90°/180°/270°)에 발을 세우는 배치.' },
+  { id: '6', count: 6, orient: 'standard', label: '6발', hint: '6발: 60° 간격으로 고르게 — 큰 스톤을 단단히 잡습니다.' },
+  { id: '8', count: 8, orient: 'standard', label: '8발', hint: '8발: 45° 간격으로 고르게 — 가장 안전하지만 스톤을 많이 덮습니다.' },
+]
+
+export function prongCountId(count: ProngCount, orient: ProngOrient): string {
+  if (count === 2) return orient === 'horizontal' ? '2h' : '2v'
+  if (count === 4) return orient === 'compass' ? '4c' : '4s'
+  return String(count)
 }
 
 export const ENVIRONMENTS: { id: EnvironmentId; label: string; hint: string }[] = [

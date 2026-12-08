@@ -11,7 +11,7 @@ import { surfaceRadius, ENGRAVE_STANDOFF_MM } from '../src/core/engraving'
 import { stoneOutlineMm, outlineAtAngle, outlinePerimeter, sampleOutline } from '../src/core/shapes'
 import { analyzeGeometry, measure, weightGrams } from '../src/core/measure'
 import { buildBinarySTL, countTriangles, stlFileName } from '../src/core/stl'
-import { GEMS, GEM_ORDER, METALS, SETTINGS, STONE_SHAPES, SURFACE_TEXTURES, innerCircumference, innerDiameterToUs, ksToInnerDiameter, surfaceTexture } from '../src/core/catalog'
+import { GEMS, GEM_ORDER, METALS, PRONG_COUNTS, SETTINGS, STONE_SHAPES, SURFACE_TEXTURES, innerCircumference, innerDiameterToUs, ksToInnerDiameter, surfaceTexture } from '../src/core/catalog'
 import { buildSurfaceMaps, clearSurfaceCache, sampleNormal, textureRepeat } from '../src/core/surface'
 import { DEFAULT_DESIGN, type BandParams, type Design, type InsideProfile, type OutsideProfile, type SettingType, type StoneShape, type SurfaceTextureId } from '../src/core/types'
 
@@ -237,7 +237,10 @@ console.log('\n── 스톤 & 세팅 (모양 × 세팅 조합) ──')
   const many = buildStones({ ...DEFAULT_DESIGN.stone, count: 9, sizeMm: 7 }, { outerRadiusMm: ring.outerRadiusMm })
   check('과밀 배치 시 경고 발생', many.warnings.length > 0, many.warnings[0]?.slice(0, 40))
 
-  const settings: SettingType[] = ['prong4', 'prong6', 'sharedProng', 'bezel', 'halo', 'channel', 'barChannel', 'pave', 'flush']
+  const settings: SettingType[] = [
+    'basket', 'pegHead', 'decorative', 'vProng', 'bezel', 'halfBezel', 'channel', 'barChannel',
+    'brightCut', 'bridgeAccent', 'illusion', 'trellis', 'halo', 'pave', 'flush', 'sharedProng',
+  ]
   const shapes: StoneShape[] = ['round', 'oval', 'pear', 'marquise', 'emerald', 'cabochon']
   for (const setting of settings) {
     const label = SETTINGS.find((s) => s.id === setting)!.label
@@ -344,7 +347,7 @@ console.log('\n── 새 옵션 STL (트위스트 · 새 모양 · 헤일로 ·
     { label: '페어 + 헤일로', design: { ...DEFAULT_DESIGN, stone: { ...DEFAULT_DESIGN.stone, shape: 'pear', setting: 'halo' } } },
     { label: '마퀴즈 + 베젤', design: { ...DEFAULT_DESIGN, stone: { ...DEFAULT_DESIGN.stone, shape: 'marquise', setting: 'bezel' } } },
     { label: '에메랄드 + 채널', design: { ...DEFAULT_DESIGN, stone: { ...DEFAULT_DESIGN.stone, shape: 'emerald', setting: 'channel' } } },
-    { label: '캐보션 + 프롱6', design: { ...DEFAULT_DESIGN, stone: { ...DEFAULT_DESIGN.stone, shape: 'cabochon', setting: 'prong6' } } },
+    { label: '캐보션 + 프롱6', design: { ...DEFAULT_DESIGN, stone: { ...DEFAULT_DESIGN.stone, shape: 'cabochon', setting: 'basket', prongCount: 6 } } },
     { label: '루비 오벌', design: { ...DEFAULT_DESIGN, stone: { ...DEFAULT_DESIGN.stone, shape: 'oval', gem: 'ruby', setting: 'halo' } } },
   ]
   for (const c of cases) {
@@ -430,23 +433,24 @@ console.log('\n── 세팅 지오메트리 정합성 (v7: 채널·헤일로·�
   }
 
   // 프롱 — 발톱이 크라운 안쪽으로 들어가고, 다석에서는 이웃을 향해 발을 세우지 않습니다.
-  for (const setting of ['prong4', 'prong6'] as SettingType[]) {
-    const one = buildStones({ ...DEFAULT_DESIGN.stone, setting, count: 1, sizeMm: 6 }, geoRing)
+  for (const pc of [4, 6] as const) {
+    const setting: SettingType = 'basket'
+    const one = buildStones({ ...DEFAULT_DESIGN.stone, setting, prongCount: pc, count: 1, sizeMm: 6 }, geoRing)
     const p1 = one.info.prongs!
-    check(`프롱(${setting}) 단석: 발톱이 크라운 표면 안쪽을 문다`, p1.tipInsetMm > 0, `${p1.tipInsetMm.toFixed(3)}mm 들어감 · 각도 ${p1.anglesDeg.join('/')}°`)
-    check(`프롱(${setting}) 단석: 발 개수 = ${setting === 'prong6' ? 6 : 4}`, p1.anglesDeg.length + p1.vProngs === (setting === 'prong6' ? 6 : 4))
+    check(`프롱(${pc}발) 단석: 발톱이 크라운 표면 안쪽을 문다`, p1.tipInsetMm > 0, `${p1.tipInsetMm.toFixed(3)}mm 들어감 · 각도 ${p1.anglesDeg.join('/')}°`)
+    check(`프롱(${pc}발) 단석: 발 개수 = ${pc}`, p1.anglesDeg.length + p1.vProngs === pc)
 
-    const five = buildStones({ ...DEFAULT_DESIGN.stone, setting, count: 5, sizeMm: 3 }, geoRing)
+    const five = buildStones({ ...DEFAULT_DESIGN.stone, setting, prongCount: pc, count: 5, sizeMm: 3 }, geoRing)
     const p5 = five.info.prongs!
     const worstCos = Math.max(...p5.anglesDeg.map((a) => Math.abs(Math.cos((a * Math.PI) / 180))))
     check(
-      `프롱(${setting}) 다석: 이웃 스톤 쪽(접선 축)에 발을 세우지 않는다`,
+      `프롱(${pc}발) 다석: 이웃 스톤 쪽(접선 축)에 발을 세우지 않는다`,
       worstCos <= 0.52,
       `각도 ${p5.anglesDeg.join('/')}° · 접선 성분 최대 ${worstCos.toFixed(2)}`,
     )
     const arcMm = (five.stepDeg * Math.PI) / 180 * ring.outerRadiusMm
     check(
-      `프롱(${setting}) 다석: 이웃 발과 접선 방향으로 떨어져 있다`,
+      `프롱(${pc}발) 다석: 이웃 발과 접선 방향으로 떨어져 있다`,
       arcMm >= 2 * p5.extentMm + 0.2,
       `스톤 중심 간 ${arcMm.toFixed(2)}mm ≥ 발 반경 합 ${(2 * p5.extentMm).toFixed(2)}mm + 0.2mm`,
     )
@@ -454,14 +458,15 @@ console.log('\n── 세팅 지오메트리 정합성 (v7: 채널·헤일로·�
 
   // v8 — 모든 발이 스톤 중심을 향하는지(회전 적용), 볼 끝이 거들 밖에서 물고 있는지,
   // 페어·마퀴즈 팁 V 프롱이 팁을 덮는지, 바스켓이 프롱보다 안쪽인지.
-  for (const setting of ['prong4', 'prong6'] as SettingType[]) {
-    const nProngTotal = setting === 'prong6' ? 6 : 4
+  for (const pc of [4, 6] as const) {
+    const setting: SettingType = 'basket'
+    const nProngTotal = pc
     let worstDot = 1
     let worstShape = ''
     let ballOk = true
     let rimOk = true
     for (const shape of ['round', 'oval', 'pear', 'marquise', 'emerald', 'cabochon'] as StoneShape[]) {
-      const lay = buildStones({ ...DEFAULT_DESIGN.stone, shape, setting, count: 1, sizeMm: 6 }, geoRing)
+      const lay = buildStones({ ...DEFAULT_DESIGN.stone, shape, setting, prongCount: pc, count: 1, sizeMm: 6 }, geoRing)
       const info = lay.info.prongs!
       const nShoulder = nProngTotal - info.vProngs
       // V 프롱 다음에 오는 숄더 프롱들 — 스톤 로컬에서 +x 가 스톤 중심 반대(바깥)를 향해야 합니다.
@@ -477,7 +482,7 @@ console.log('\n── 세팅 지오메트리 정합성 (v7: 채널·헤일로·�
         const dot = axis.x * hit.nx + axis.z * hit.nz
         if (dot < worstDot) {
           worstDot = dot
-          worstShape = `${shape}/${setting}`
+          worstShape = `${shape}/${pc}발`
         }
       }
       // 볼 발톱의 바깥 끝이 거들 윤곽보다 나가 있어야 스톤을 물고 있습니다.
@@ -510,19 +515,19 @@ console.log('\n── 세팅 지오메트리 정합성 (v7: 채널·헤일로·�
       if (bb.max.y > 0.02) rimOk = false
     }
     check(
-      `프롱(${setting}): 모든 발이 스톤 중심을 향한다(회전 적용)`,
+      `프롱(${pc}발): 모든 발이 스톤 중심을 향한다(회전 적용)`,
       worstDot > 0.9,
       `가장 나쁜 정렬 cos ${worstDot.toFixed(2)} (${worstShape})`,
     )
-    check(`프롱(${setting}): 볼 발톱이 거들 밖에서 스톤을 문다`, ballOk)
-    check(`프롱(${setting}): 바스켓이 프롱보다 안쪽·아래에 있다`, rimOk)
+    check(`프롱(${pc}발): 볼 발톱이 거들 밖에서 스톤을 문다`, ballOk)
+    check(`프롱(${pc}발): 바스켓이 프롱보다 안쪽·아래에 있다`, rimOk)
   }
 
   // 페어·마퀴즈 — V 프롱 수와 팁 방향
   {
-    const pear = buildStones({ ...DEFAULT_DESIGN.stone, shape: 'pear', setting: 'prong4', count: 1, sizeMm: 6 }, geoRing)
+    const pear = buildStones({ ...DEFAULT_DESIGN.stone, shape: 'pear', setting: 'basket', count: 1, sizeMm: 6 }, geoRing)
     check('페어: 뾰족한 팁에 V 프롱 1개', pear.info.prongs!.vProngs === 1)
-    const mq = buildStones({ ...DEFAULT_DESIGN.stone, shape: 'marquise', setting: 'prong6', count: 1, sizeMm: 6 }, geoRing)
+    const mq = buildStones({ ...DEFAULT_DESIGN.stone, shape: 'marquise', setting: 'basket', prongCount: 6, count: 1, sizeMm: 6 }, geoRing)
     check(
       '마퀴즈: 양쪽 팁에 V 프롱 2개 + 숄더 4발',
       mq.info.prongs!.vProngs === 2 && mq.info.prongs!.shoulderProngs === 4,
@@ -600,7 +605,7 @@ console.log('\n── v9: 플러쉬 세팅 · 난발 높이 · V 프롱 모양 �
   // 난발(프롱) — 발톱이 거들 위로 올라와 크라운을 물되 테이블은 넘지 않습니다.
   for (const sizeMm of [4, 6]) {
     const crownH = sizeMm * 0.155
-    const lay = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'prong4', sizeMm, count: 1 }, geoRing)
+    const lay = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'basket', sizeMm, count: 1 }, geoRing)
     let topMin = Infinity
     let topMax = 0
     for (let i = 0; i < 4; i++) {
@@ -633,7 +638,7 @@ console.log('\n── v9: 플러쉬 세팅 · 난발 높이 · V 프롱 모양 �
 
   // V 프롱 — 팁에서 가장 낮고(골) 양팔이 올라가는 V자.
   for (const shape of ['pear', 'marquise'] as StoneShape[]) {
-    const lay = buildStones({ ...DEFAULT_DESIGN.stone, shape, setting: 'prong4', sizeMm: 6, count: 1 }, geoRing)
+    const lay = buildStones({ ...DEFAULT_DESIGN.stone, shape, setting: 'basket', sizeMm: 6, count: 1 }, geoRing)
     const crownH = 6 * 0.155
     for (let i = 0; i < lay.info.prongs!.vProngs; i++) {
       const g = lay.metals[i].geometry
@@ -773,7 +778,10 @@ console.log('\n── v10: 파베 · 공유 프롱 · 바 채널 · 베젤 · �
     const g = sp.metals[0].geometry
     g.computeBoundingBox()
     const bb = g.boundingBox!
-    check('공유 프롱: 프롱이 거들 위로 올라와 스톤을 문다', bb.max.y > 0.1 && bb.max.y < 3.2 * 0.155, `꼭대기 ${bb.max.y.toFixed(2)}mm (크라운 ${(3.2 * 0.155).toFixed(2)}mm)`)
+    // 부품이 반지 좌표로 조립되므로 스톤 중심 반지름 기준으로 높이를 봅니다.
+    const stoneR = new THREE.Vector3().setFromMatrixPosition(sp.gems[0].matrix).length()
+    const crown = 3.2 * 0.155
+    check('공유 프롱: 프롱이 거들 위로 올라와 스톤을 문다', bb.max.y - stoneR > 0.1 && bb.max.y - stoneR < crown, `꼭대기 +${(bb.max.y - stoneR).toFixed(2)}mm (크라운 ${crown.toFixed(2)}mm)`)
     check('공유 프롱: 가로 막대가 밴드 폭 안에 있다', bb.max.z - bb.min.z <= bandParams.widthMm, `막대 길이 ${(bb.max.z - bb.min.z).toFixed(2)}mm ≤ 폭 ${bandParams.widthMm.toFixed(1)}mm`)
   }
 
@@ -814,20 +822,18 @@ console.log('\n── v10: 파베 · 공유 프롱 · 바 채널 · 베젤 · �
   }
 
   // 프롱 헤드 — 갤러리 레일 · 캐서드럴 브리지 · 가느다란 발톱
-  const head = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'prong6', sizeMm: 7, prongMm: 1.1, count: 1 }, surface)
+  const head = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'basket', prongCount: 6, sizeMm: 7, prongMm: 1.1, count: 1 }, surface)
   const hp = head.info.prongs!
   const prongs = head.metals.slice(0, hp.vProngs + hp.anglesDeg.length + hp.shoulderProngs)
   const basket = head.metals[prongs.length].geometry
-  const gallery = head.metals[prongs.length + 1].geometry
-  const cathedral = head.metals[prongs.length + 2].geometry
-  check('프롱 헤드: 바스켓 + 갤러리 레일 + 캐서드럴 3부품', !!basket && !!gallery && !!cathedral, `금속부 ${head.metals.length}개`)
+  const legs = head.metals[prongs.length + 1].geometry
+  check('프롱 헤드: 콜렛 + 갤러리 다리 부품', !!basket && !!legs, `금속부 ${head.metals.length}개`)
   basket.computeBoundingBox()
-  gallery.computeBoundingBox()
-  cathedral.computeBoundingBox()
+  legs.computeBoundingBox()
   const lift = new THREE.Vector3().setFromMatrixPosition(head.gems[0].matrix).length() - ring.outerRadiusMm
-  check('프롱 헤드: 갤러리 레일이 밴드 위 보이는 곳에 있다', gallery.boundingBox!.max.y > -1.4 && gallery.boundingBox!.min.y > -lift + 0.05, `y ${gallery.boundingBox!.min.y.toFixed(2)}~${gallery.boundingBox!.max.y.toFixed(2)}mm (밴드 표면 ${(-lift).toFixed(2)}mm)`)
-  check('프롱 헤드: 캐서드럴이 밴드 속에서 시작해 바스켓으로 이어진다', cathedral.boundingBox!.min.y < -lift && cathedral.boundingBox!.max.y > -lift + 0.2, `y ${cathedral.boundingBox!.min.y.toFixed(2)}~${cathedral.boundingBox!.max.y.toFixed(2)}mm`)
-  check('프롱 헤드: 캐서드럴이 밴드 폭 안에 있다', cathedral.boundingBox!.max.z - cathedral.boundingBox!.min.z < bandParams.widthMm, `${(cathedral.boundingBox!.max.z - cathedral.boundingBox!.min.z).toFixed(2)}mm ≤ ${bandParams.widthMm.toFixed(1)}mm`)
+  check('프롱 헤드: 콜렛 윗면이 거들 바로 아래에 있다', basket.boundingBox!.max.y < 0 && basket.boundingBox!.max.y > -0.6, `콜렛 윗면 y ${basket.boundingBox!.max.y.toFixed(2)}mm`)
+  check('프롱 헤드: 갤러리 다리가 콜렛에서 밴드 속까지 이어진다', legs.boundingBox!.min.y < -lift && legs.boundingBox!.max.y > -lift + 0.4, `y ${legs.boundingBox!.min.y.toFixed(2)}~${legs.boundingBox!.max.y.toFixed(2)}mm (밴드 표면 ${(-lift).toFixed(2)}mm)`)
+  check('프롱 헤드: 다리가 밴드 폭 안에 있다', legs.boundingBox!.max.z - legs.boundingBox!.min.z < bandParams.widthMm, `${(legs.boundingBox!.max.z - legs.boundingBox!.min.z).toFixed(2)}mm ≤ ${bandParams.widthMm.toFixed(1)}mm`)
   {
     // 발톱 테이퍼 — 끝으로 갈수록 가늘어야 합니다(원통이 아니라 클로).
     const g = prongs[0].geometry
@@ -851,6 +857,202 @@ console.log('\n── v10: 파베 · 공유 프롱 · 바 채널 · 베젤 · �
     const bandGeo = lay.pockets.length ? buildRing(bandParams, lay.pockets).geometry : ring.geometry
     const m = measure({ bandGeometry: bandGeo, metalParts: lay.metals, gemCount: lay.gems.length })
     check(`${setting}: STL 메쉬 전체 수밀`, m.allWatertight, `삼각형 ${m.totalTriangles} · 금속 ${m.metalVolumeCm3.toFixed(3)}cm³`)
+  }
+}
+
+console.log('\n── v13: 세팅 16종 · 프롱 타입/개수 · 난집-밴드 접합 ──')
+{
+  const bandParams = band({ widthMm: 4, thicknessMm: 1.8 })
+  const ring = buildRing(bandParams)
+  const hw = bandParams.widthMm / 2
+  const surf = (z: number): number =>
+    ring.innerRadiusMm + outsideRadiusAt(bandParams.outside, z, hw, bandParams.thicknessMm)
+  const geoRing = {
+    outerRadiusMm: ring.outerRadiusMm,
+    profileRadial: ring.profileMaxRadial,
+    widthMm: bandParams.widthMm,
+    thicknessMm: bandParams.thicknessMm,
+    outerRadiusAt: surf,
+    bandSurfaceY: (z: number) => surf(z) - ring.outerRadiusMm,
+  }
+  const innerR = ring.innerRadiusMm
+
+  // 1) 세팅 전부 × 모양 전부 — 수밀·내경 미돌파·밴드 접합
+  const allSettings: SettingType[] = [
+    'basket', 'pegHead', 'decorative', 'vProng', 'bezel', 'halfBezel', 'channel', 'barChannel',
+    'brightCut', 'bridgeAccent', 'illusion', 'trellis', 'halo', 'pave', 'flush', 'sharedProng',
+  ]
+  const shapeList: StoneShape[] = ['round', 'oval', 'pear', 'marquise', 'emerald', 'cabochon']
+  for (const setting of allSettings) {
+    let watertight = true
+    let aboveInner = true
+    let touchesBand = true
+    let worstGap = 0
+    const bad: string[] = []
+    for (const shape of shapeList) {
+      const sizeMm = setting === 'flush' || setting === 'brightCut' ? 2.2 : 5
+      const lay = buildStones({ ...DEFAULT_DESIGN.stone, shape, setting, sizeMm, count: setting === 'trellis' ? 3 : 1 }, geoRing)
+      const metalOk = lay.metals.every((m) => analyzeGeometry(m.geometry).watertight)
+      const gemOk = lay.gems.every((g) => analyzeGeometry(g.geometry).watertight)
+      if (!metalOk || !gemOk) {
+        watertight = false
+        bad.push(shape)
+      }
+      // 어떤 금속·보석도 손가락 구멍(내경)을 뚫지 않는다
+      const all = [...lay.metals, ...lay.gems]
+      for (const part of all) {
+        const pos = part.geometry.getAttribute('position') as THREE.BufferAttribute
+        const v = new THREE.Vector3()
+        for (let i = 0; i < pos.count; i++) {
+          v.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(part.matrix)
+          if (Math.hypot(v.x, v.y) < innerR - 0.02) aboveInner = false
+        }
+      }
+      // 난집·다리·보석이 밴드 바깥면에 실제로 닿는지(붕 뜨지 않는지)
+      if (['basket', 'pegHead', 'decorative', 'vProng', 'bezel', 'halfBezel', 'bridgeAccent', 'illusion'].includes(setting)) {
+        let deepest = 0
+        for (const part of lay.metals) {
+          const pos = part.geometry.getAttribute('position') as THREE.BufferAttribute
+          const v = new THREE.Vector3()
+          for (let i = 0; i < pos.count; i++) {
+            v.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(part.matrix)
+            if (Math.abs(v.z) > hw) continue
+            deepest = Math.max(deepest, surf(v.z) - Math.hypot(v.x, v.y))
+          }
+        }
+        worstGap = Math.max(worstGap, deepest)
+        if (deepest < 0.05) touchesBand = false
+      }
+    }
+    check(`v13 ${SETTINGS.find((x) => x.id === setting)?.label}: 모양 6종 금속·보석 수밀`, watertight, bad.join(','))
+    check(`v13 ${setting}: 손가락 구멍(내경)을 뚫지 않는다`, aboveInner)
+    if (['basket', 'pegHead', 'decorative', 'vProng', 'bezel', 'halfBezel', 'bridgeAccent', 'illusion'].includes(setting)) {
+      check(`v13 ${setting}: 난집이 밴드 바깥면에 안착한다(빈틈 없음)`, touchesBand, `밴드에 최대 ${worstGap.toFixed(2)}mm 파묻힘`)
+    }
+  }
+
+  // 2) 프롱 타입 5종 × 개수·방향 6종 — 수밀 · 발 수 · 각도
+  const typeExpect: Record<string, number> = { single: 1, double: 2, triple: 3, claw: 1, decorative: 2 }
+  for (const type of ['single', 'double', 'triple', 'claw', 'decorative'] as const) {
+    let ok = true
+    const detail: string[] = []
+    for (const pc of PRONG_COUNTS) {
+      const lay = buildStones(
+        { ...DEFAULT_DESIGN.stone, setting: 'basket', prongType: type, prongCount: pc.count, prongOrient: pc.orient, sizeMm: 6, count: 1 },
+        geoRing,
+      )
+      const info = lay.info.prongs!
+      const expect = pc.count * typeExpect[type]
+      const watertight = lay.metals.every((m) => analyzeGeometry(m.geometry).watertight)
+      if (!watertight || info.prongs !== expect) {
+        ok = false
+        detail.push(`${pc.label}:${info.prongs}발${watertight ? '' : '❌'}`)
+      }
+    }
+    check(`v13 프롱 ${type}: 6가지 개수·방향 모두 수밀 · 발 수 정확`, ok, detail.join(' · ') || Object.keys(typeExpect).length > 0 ? '' : '')
+  }
+
+  // 3) 프롱 방향 — 2세로 / 2가로 / 4기본 / 4십자
+  const anglesOf = (count: number, orient: 'vertical' | 'horizontal' | 'standard' | 'compass'): number[] => {
+    const lay = buildStones(
+      { ...DEFAULT_DESIGN.stone, setting: 'basket', prongCount: count as 2 | 4, prongOrient: orient, sizeMm: 6, count: 1 },
+      geoRing,
+    )
+    return [...lay.info.prongs!.anglesDeg].sort((a, b) => a - b)
+  }
+  check('v13 2발 세로: 90°·270°', JSON.stringify(anglesOf(2, 'vertical')) === JSON.stringify([90, 270]), anglesOf(2, 'vertical').join('/'))
+  check('v13 2발 가로: 0°·180°', JSON.stringify(anglesOf(2, 'horizontal')) === JSON.stringify([0, 180]), anglesOf(2, 'horizontal').join('/'))
+  check('v13 4발 기본: 45° 대각', JSON.stringify(anglesOf(4, 'standard')) === JSON.stringify([45, 135, 225, 315]), anglesOf(4, 'standard').join('/'))
+  check('v13 4발 십자: 0/90/180/270', JSON.stringify(anglesOf(4, 'compass')) === JSON.stringify([0, 90, 180, 270]), anglesOf(4, 'compass').join('/'))
+
+  // 4) 프롱-스톤 밀착 — 발톱이 크라운을 살짝 물고, 뜨지 않는다
+  {
+    let worstFar = 0
+    let worstDeep = 0
+    let ok = true
+    for (const shape of ['round', 'oval', 'emerald'] as StoneShape[]) {
+      for (const size of [4, 6, 8]) {
+        const lay = buildStones({ ...DEFAULT_DESIGN.stone, shape, setting: 'basket', sizeMm: size, count: 1 }, geoRing)
+        const info = lay.info.prongs!
+        const outline = stoneOutlineMm(shape, size)
+        const cut = STONE_SHAPES.find((x) => x.id === shape)!.cut
+        const crownH = size * (cut === 'step' ? 0.17 : cut === 'cabochon' ? 0.42 : 0.155)
+        const prongParts = lay.metals.slice(0, info.prongs)
+        for (let i = 0; i < prongParts.length; i++) {
+          const ang = (i >= info.vProngs ? info.anglesDeg[i - info.vProngs] : 0) * Math.PI / 180
+          if (i < info.vProngs) continue
+          const s = outlineAtAngle(outline, ang)
+          const proj = Math.max(0.05, s.x * s.nx + s.z * s.nz)
+          const geo = prongParts[i].geometry
+          const pos = geo.getAttribute('position') as THREE.BufferAttribute
+          let best = Infinity
+          for (let k = 0; k < pos.count; k++) {
+            const y = pos.getY(k)
+            if (y < crownH * 0.45) continue
+            // 그 높이의 크라운 표면은 거들 윤곽에서 (1−f)·proj 만큼 안쪽입니다.
+            const retreatFrac = shape === 'emerald' ? 1 - 0.24 * Math.min(1, y / crownH) : y >= crownH ? 0.56 : y <= crownH * 0.52 ? 1 - 0.21 * (y / (crownH * 0.52)) : 0.79 - 0.23 * ((y - crownH * 0.52) / (crownH * 0.48))
+            const surface = proj * retreatFrac
+            const radial = proj + pos.getX(k)
+            best = Math.min(best, radial - surface)
+          }
+          if (!Number.isFinite(best)) continue
+          worstFar = Math.max(worstFar, best)
+          worstDeep = Math.min(worstDeep, best)
+          if (best > 0.06 || best < -0.6) ok = false
+        }
+      }
+    }
+    check(
+      'v13 프롱: 발톱이 크라운에 닿는다(뜨지도, 깊이 박히지도 않음)',
+      ok,
+      `가장 뜬 끝 +${worstFar.toFixed(3)}mm · 가장 깊이 문 끝 ${worstDeep.toFixed(3)}mm`,
+    )
+  }
+
+  // 5) 콜렛(난집) 윗면이 거들 바로 아래 — 스톤이 난집에 처박히거나 뜨지 않는다
+  for (const size of [4, 5, 6]) {
+    const lay = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'basket', sizeMm: size, count: 1 }, geoRing)
+    const collet = lay.metals[lay.info.prongs!.prongs].geometry
+    collet.computeBoundingBox()
+    const top = collet.boundingBox!.max.y
+    check(
+      `v13 콜렛 ${size}mm: 윗면이 거들 아래 0.02~0.12d`,
+      top < -size * 0.02 && top > -size * 0.12,
+      `콜렛 윗면 ${top.toFixed(2)}mm (d=${size})`,
+    )
+  }
+
+  // 6) 페그 헤드는 바스켓보다 높이 뜬다
+  {
+    const b = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'basket', sizeMm: 5, count: 1 }, geoRing)
+    const p = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'pegHead', sizeMm: 5, count: 1 }, geoRing)
+    const hB = new THREE.Vector3().setFromMatrixPosition(b.gems[0].matrix).length() - ring.outerRadiusMm
+    const hP = new THREE.Vector3().setFromMatrixPosition(p.gems[0].matrix).length() - ring.outerRadiusMm
+    check('v13 페그 헤드: 바스켓보다 스톤을 높이 띄운다', hP > hB + 0.4, `바스켓 ${hB.toFixed(2)}mm → 페그 ${hP.toFixed(2)}mm`)
+  }
+
+  // 7) 브라이트 컷 — 모따기 홈 + 네 모서리 비드
+  {
+    const bc = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'brightCut', sizeMm: 2.2, count: 1 }, geoRing)
+    check('v13 브라이트 컷: 네 모서리 비드 프롱', bc.metals.length === 4 && bc.info.brightCut!.beads === 4, `금속부 ${bc.metals.length}개`)
+    check('v13 브라이트 컷: 밴드에 자리를 판다', bc.pockets.length === 1 && bc.metals.every((m) => analyzeGeometry(m.geometry).watertight))
+    const carved = analyzeGeometry(buildRing(bandParams, bc.pockets).geometry)
+    check('v13 브라이트 컷: 자리를 판 밴드도 수밀', carved.watertight, `열린 엣지 ${carved.openEdges}`)
+  }
+
+  // 8) 트렐리스 — 3석 X 지지대
+  {
+    const tr = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'trellis', sizeMm: 4, count: 3 }, geoRing)
+    const ti = tr.info.trellis!
+    check('v13 트렐리스: 3석 + X 지지대', tr.gems.length === 3 && ti.stoneCount === 3 && ti.bars === 8, `${ti.stoneCount}석 · 바 ${ti.bars}개`)
+    check('v13 트렐리스: 금속부 수밀', tr.metals.every((m) => analyzeGeometry(m.geometry).watertight), `금속부 ${tr.metals.length}개`)
+  }
+
+  // 9) 레거시 저장값(prong4·prong6) 호환
+  {
+    const l4 = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'prong4' as SettingType, sizeMm: 5, count: 1 }, geoRing)
+    const l6 = buildStones({ ...DEFAULT_DESIGN.stone, setting: 'prong6' as SettingType, sizeMm: 5, count: 1 }, geoRing)
+    check('v13 예전 저장값 prong4/prong6 이 바스켓 4·6발로 그려진다', l4.info.prongs!.prongs === 4 && l6.info.prongs!.prongs === 6, `${l4.info.prongs!.prongs}발 / ${l6.info.prongs!.prongs}발`)
   }
 }
 

@@ -34,7 +34,7 @@ function loadSaved(): Design {
     const parsed = JSON.parse(raw) as Partial<Design>
     return {
       band: migrateBand(parsed.band),
-      stone: { ...DEFAULT_DESIGN.stone, ...(parsed.stone ?? {}) },
+      stone: migrateStone(parsed.stone),
       engraving: { ...DEFAULT_DESIGN.engraving, ...(parsed.engraving ?? {}) },
       metal: parsed.metal ?? DEFAULT_DESIGN.metal,
       environment: parsed.environment ?? DEFAULT_DESIGN.environment,
@@ -58,6 +58,22 @@ function migrateBand(saved: Partial<BandParams> | undefined): BandParams {
     texture: b.texture ?? DEFAULT_DESIGN.band.texture,
   }
   return band
+}
+
+/** 이전 저장값(prong4·prong6)을 새 세팅 모델(바스켓 + 프롱 개수·방향)로 옮깁니다. */
+function migrateStone(saved: Partial<StoneParams> | undefined): StoneParams {
+  const st = saved ?? {}
+  const legacy = st.setting === 'prong4' ? 4 : st.setting === 'prong6' ? 6 : 0
+  const merged: StoneParams = { ...DEFAULT_DESIGN.stone, ...st } as StoneParams
+  if (legacy) {
+    merged.setting = 'basket'
+    merged.prongCount = (legacy === 6 ? 6 : 4) as StoneParams['prongCount']
+    merged.prongOrient = 'standard'
+  }
+  if (!merged.prongType) merged.prongType = 'single'
+  if (!merged.prongCount) merged.prongCount = 4
+  if (!merged.prongOrient) merged.prongOrient = 'standard'
+  return merged
 }
 
 function scheduleSave(design: Design): void {

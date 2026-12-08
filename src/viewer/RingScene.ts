@@ -716,5 +716,5 @@ export class RingScene {
 /** 스톤 기하에 영향을 주는 값만 뽑은 키(보석 색은 재질만 바꿉니다) */
 function stoneKey(d: Design): string {
   const s = d.stone
-  return [s.shape, s.setting, s.count, s.sizeMm, s.prongMm, s.rotationDeg].join('|')
+  return [s.shape, s.setting, s.prongType, s.prongCount, s.prongOrient, s.count, s.sizeMm, s.prongMm, s.rotationDeg].join('|')
 }

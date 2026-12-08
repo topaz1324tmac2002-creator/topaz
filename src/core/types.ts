@@ -30,16 +30,45 @@ export type SurfaceTextureId =
   | 'ice'
 
 export type StoneShape = 'round' | 'oval' | 'pear' | 'marquise' | 'emerald' | 'cabochon'
+
+/** 세팅 스타일 — 실무 도감(Prong Types & Prong Count · 13 Popular Setting Styles)의 14종 */
 export type SettingType =
-  | 'prong4'
-  | 'prong6'
-  | 'sharedProng'
+  /** 바스켓 — 열린 프롱 헤드 (예전 prong4·prong6 의 새 이름) */
+  | 'basket'
+  /** 페그 헤드 — V자 4프롱 + 중앙 페그 기둥으로 스톤을 높이 띄운 헤드 */
+  | 'pegHead'
+  /** 데코레이티브 — 튤립/교차 장식 갤러리가 있는 6프롱 */
+  | 'decorative'
+  /** V 프롱 — 셰브론(V자) 발톱으로 잡는 세팅 */
+  | 'vProng'
   | 'bezel'
-  | 'halo'
+  /** 하프 베젤 — 양쪽(폭 방향)만 곡선 벽으로 감싸고 앞뒤가 열린 반베젤 */
+  | 'halfBezel'
   | 'channel'
   | 'barChannel'
+  /** 브라이트 컷 — 밴드 위 사각 모따기 홈 + 4코너 비드 프롱 */
+  | 'brightCut'
+  /** 브리지 액센트 — 메인 바스켓 아래 브리지에 작은 포인트 스톤 */
+  | 'bridgeAccent'
+  /** 일루전 — 반사 각면 메탈 플레이트가 작은 센터 스톤을 크게 보이게 하는 4프롱 바스켓 */
+  | 'illusion'
+  /** 트렐리스 — X자로 교차하는 지지대의 3석 구조 */
+  | 'trellis'
+  | 'sharedProng'
+  | 'halo'
   | 'pave'
   | 'flush'
+  /** @deprecated 저장값 호환 — basket + 프롱 4발 */
+  | 'prong4'
+  /** @deprecated 저장값 호환 — basket + 프롱 6발 */
+  | 'prong6'
+
+/** 프롱 타입 — 싱글·더블·트리플·클로·데코레이티브 더블 */
+export type ProngType = 'single' | 'double' | 'triple' | 'claw' | 'decorative'
+/** 프롱 개수 — 2·4·6·8발 */
+export type ProngCount = 2 | 4 | 6 | 8
+/** 프롱 방향 — 2발(세로/가로), 4발(기본 45°/십자), 6·8발은 방향 없음 */
+export type ProngOrient = 'vertical' | 'horizontal' | 'standard' | 'compass'
 export type GemId = 'diamond' | 'ruby' | 'sapphire' | 'citrine' | 'topaz' | 'blackDiamond'
 export type MetalId = 'gold18k' | 'gold14k' | 'rose18k' | 'white18k' | 'silver925' | 'pt950'
 export type EnvironmentId = 'studio' | 'softbox' | 'dark'
@@ -71,6 +100,12 @@ export interface BandParams {
 export interface StoneParams {
   shape: StoneShape
   setting: SettingType
+  /** 프롱 타입(프롱을 쓰는 세팅에서만 적용) */
+  prongType: ProngType
+  /** 프롱 개수 2·4·6·8 */
+  prongCount: ProngCount
+  /** 프롱 방향(2발·4발에서만 적용) */
+  prongOrient: ProngOrient
   /** 스톤 개수 1~9 */
   count: number
   /** 스톤 지름(짧은 축) mm */
@@ -147,7 +182,10 @@ export const DEFAULT_DESIGN: Design = {
   },
   stone: {
     shape: 'round',
-    setting: 'prong4',
+    setting: 'basket',
+    prongType: 'single',
+    prongCount: 4,
+    prongOrient: 'standard',
     count: 1,
     sizeMm: 4,
     prongMm: 0.9,
